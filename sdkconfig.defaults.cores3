@@ -94,10 +94,14 @@ CONFIG_JTTS_ENABLE_HMM=n
 # 既定 8 KB を溢れさせるため増量。
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384
 
-# ===== [ASR Phase 0] esp-sr WakeNet + AFE 実機 RAM 検証 (一時) =====
-# camera を切って内部 RAM を空け、日本語ウェイクワード「こんにちはESP」で
-# AFE+WakeNet が cores3 に載るか実測する。確定後は cores3-asr variant へ。
-CONFIG_STACKCHAN_ASR_ENABLED=y
+# ===== On-device ASR is off on CoreS3 =====
+# The Japanese WakeNet probe ("こんにちは ESP") is not this robot's wake path
+# (the phrase is "retro bot", matched on the xAI transcript). Leaving it on
+# linked esp-sr, offered OperationMode::AsrLocal, and that mode turns
+# conversation off. A stored AsrLocal value falls back to Conversation at boot.
+CONFIG_STACKCHAN_ASR_ENABLED=n
+# Model selection stays so a later cores3-asr build can turn the probe back on.
+# With STACKCHAN_ASR_ENABLED=n the probe is a stub and these are unused.
 CONFIG_MODEL_IN_FLASH=y
 CONFIG_SR_WN_WN9L_JA_KONNICHIHAESP_TTS3=y
 CONFIG_SR_MN_CN_NONE=y

@@ -123,7 +123,13 @@ struct DeviceConfig {
     // URL disables the conversation task for that provider.
     std::string xiaozhi_url;
     std::string xiaozhi_token;
-    Provider provider = Provider::OpenAi;
+    // This fork talks to xAI Speech-to-Speech. A missing NVS "provider" key
+    // keeps this default, so installs that never chose a backend come up on
+    // xAI. An explicit NVS value is still honoured (see store::load).
+    Provider provider = Provider::Xai;
+    // Not persisted. store::load() sets this to a string literal explaining
+    // the provider choice (firmware default, NVS selection, or xAI fallback).
+    const char* provider_select_reason = "NVS unset, firmware default xAI";
     // Master switch for the OpenAI Realtime conversation task. Independent
     // of openai_api_key so the key can stay persisted while the feature is
     // turned off (saves data, lets the user take Stack-chan offline without

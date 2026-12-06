@@ -293,6 +293,11 @@ constexpr const char* kTag = "stackchan";
                         head_pet_overlay_cmd = 0;
                     }
                     ESP_LOGI(kTag, "screen tap → wake");
+                    if (g_state->conv.status.load(std::memory_order_relaxed) == ConvStatus::Disabled) {
+                        ESP_LOGW(kTag,
+                                 "screen tap ignored: conversation is off (no credentials for the "
+                                 "selected provider, or operation mode is not Conversation)");
+                    }
                 }
             }
             if (wake_contact && !td.isPressed()) {

@@ -30,6 +30,7 @@
 #include "conversation/head_command.hpp"
 #include "conversation/metrics.hpp"
 #include "conversation/openai_realtime_client.hpp"
+#include "conversation/wake_phrase.hpp"
 #include "conversation/xai_realtime_client.hpp"
 #include "conversation/xiaozhi_client.hpp"
 #include "led_runtime.hpp"
@@ -259,11 +260,15 @@ public:
     void run()
     {
         // XiaoZhi is keyed by its server URL rather than an API key; the other
-        // providers need a non-empty api_key.
-        const bool disabled = provider_ == config::Provider::XiaoZhi ? xiaozhi_url_.empty()
-                                                                     : api_key_.empty();
-        if (disabled) {
-            ESP_LOGW(kTag, "credentials empty for selected provider — conversation disabled");
+        // providers need a non-empty api_key. The value itself is never logged.
+        const bool have_credentials = provider_ == config::Provider::XiaoZhi ? !xiaozhi_url_.empty()
+                                                                             : !api_key_.empty();
+        ESP_LOGI(kTag, "provider=%s key=%s", provider_name(), have_credentials ? "yes" : "no");
+        if (!have_credentials) {
+            ESP_LOGW(kTag,
+                     "credentials empty for provider %s — conversation disabled; screen taps ignored",
+                     provider_name());
+            state_.conv.status.store(ConvStatus::Disabled, std::memory_order_relaxed);
             vTaskDelete(nullptr);
             return;
         }
@@ -612,6 +617,9 @@ private:
     // nadenade) without fighting an in-progress reply.
     void set_local(Local s)
     {
+        if (s != local_) {
+            ESP_LOGI(kTag, "session %s → %s", local_name(local_), local_name(s));
+        }
         local_ = s;
         state_.conv.idle.store(s == Local::Listening, std::memory_order_relaxed);
         using avatar::VoiceState;
@@ -661,15 +669,28 @@ private:
     // arrive before the session is up stay latched.
     void maybe_screen_wake()
     {
-        if (!state_.screen_wake_request.load(std::memory_order_relaxed)) return;
-        if (local_ != Local::Listening && local_ != Local::Thinking && local_ != Local::Speaking) {
+        if (!state_.screen_wake_request.load(std::memory_order_relaxed)) {
+            screen_tap_noted_ = false;
             return;
         }
+        if (local_ != Local::Listening && local_ != Local::Thinking && local_ != Local::Speaking) {
+            // The request stays latched until the session can take it.
+            if (!screen_tap_noted_) {
+                screen_tap_noted_ = true;
+                ESP_LOGW(kTag, "screen tap waiting: session state %s", local_name(local_));
+            }
+            return;
+        }
+        screen_tap_noted_ = false;
         const std::uint32_t now = now_ms();
         state_.screen_wake_request.store(false, std::memory_order_relaxed);
         // One messy tap used to open the session and then close it on the
         // next press edge, which discarded the greeting.
-        if (now - last_screen_wake_ms_ < 700) return;
+        if (now - last_screen_wake_ms_ < 700) {
+            ESP_LOGI(kTag, "screen tap ignored: debounce (%u ms since last tap)",
+                     static_cast<unsigned>(now - last_screen_wake_ms_));
+            return;
+        }
 
         // Awake, or still speaking after the window slid: this tap ends it.
         // A Thinking turn that is still asleep is noise, and a tap opens.
@@ -695,7 +716,7 @@ private:
         thinking_face_released_ = false;
         auto sent = client_->request_attention();
         if (!sent) {
-            ESP_LOGW(kTag, "screen wake not sent");
+            ESP_LOGW(kTag, "screen tap ignored: attention request was not sent");
             awake_until_ms_ = 0;
             enter_listening();
             return;
@@ -709,6 +730,8 @@ private:
         discard_reply_ = true;
         awake_until_ms_ = 0;
         hold_for_wake_ = false;
+        wake_fragment_.clear();
+        wake_fragment_ms_ = 0;
         M5.Speaker.stop();
         (void)client_->cancel_response();
         assistant_pcm_.clear();
@@ -735,12 +758,24 @@ private:
             // Asleep turns are buffered until the transcript shows the wake
             // phrase. Keep uploading audio so the rest of "retro bot" still
             // reaches the server while that transcript is in flight.
-            if (hold_for_wake_ && now_ms() - thinking_since_ms_ > kWakeHoldMs) {
-                ESP_LOGI(kTag, "no wake phrase — staying quiet");
-                reject_unwoken_turn();
-                break;
-            }
             if (hold_for_wake_) {
+                const std::uint32_t now = now_ms();
+                const std::uint32_t hold_age = now - thinking_since_ms_;
+                const bool have_fragment = !wake_fragment_.empty() && wake_fragment_ms_ != 0;
+                const std::uint32_t fragment_age = have_fragment ? (now - wake_fragment_ms_) : 0;
+                const bool pending = have_fragment && conv::pending_wake_fragment(wake_fragment_);
+                const bool waiting = conv::wake_fragment_hold_open(
+                    pending, fragment_age, conv::kWakeFragmentMs, hold_age, conv::kWakeHoldMs);
+                // No transcript yet: wait out the hold window (transcription lags
+                // the audio). A partial fragment also ends once its own window
+                // closes and the second word never arrived.
+                const bool timed_out = hold_age > conv::kWakeHoldMs ||
+                                       (pending && fragment_age > conv::kWakeFragmentMs);
+                if (timed_out && !waiting) {
+                    ESP_LOGI(kTag, "no wake phrase — staying quiet");
+                    reject_unwoken_turn();
+                    break;
+                }
                 service_mic();
             }
             if (!thinking_face_released_ && now_ms() - thinking_since_ms_ > kThinkingFaceMs) {
@@ -886,6 +921,8 @@ private:
         assistant_text_.clear();
         audio_complete_ = false;
         hold_for_wake_ = false;
+        wake_fragment_.clear();
+        wake_fragment_ms_ = 0;
         // Drop any barge-in tap that arrived during the just-finished turn so it
         // can't immediately re-trigger now that we're listening again.
         state_.barge_in_request.store(false, std::memory_order_relaxed);
@@ -1083,25 +1120,48 @@ private:
             if (discard_reply_) break;
             ESP_LOGI(kTag, "user: %s", ev.text.c_str());
             state_.note_face_activity();
-            if (accept_wake_transcript(ev.text)) {
-                ESP_LOGI(kTag, "wake phrase heard");
-                wake_fragment_.clear();
-                wake_fragment_ms_ = 0;
-                mark_awake();
-            } else if (session_awake()) {
-                mark_awake();
-            } else {
-                // "retro" and "bot" often arrive as two turns. Keep the
-                // first half so the next transcript can complete it.
-                wake_fragment_.assign(ev.text);
-                wake_fragment_ms_ = now_ms();
-            }
-            if (hold_for_wake_) {
-                if (session_awake()) {
-                    release_wake_hold();
-                } else {
-                    ESP_LOGI(kTag, "ignoring speech without wake phrase");
-                    reject_unwoken_turn();
+            {
+                const std::uint32_t now = now_ms();
+                const std::uint32_t fragment_age =
+                    (wake_fragment_.empty() || wake_fragment_ms_ == 0)
+                        ? (conv::kWakeFragmentMs + 1)
+                        : (now - wake_fragment_ms_);
+                const std::uint32_t hold_age = thinking_since_ms_ == 0 ? 0 : now - thinking_since_ms_;
+                if (conv::accept_wake_transcript(wake_fragment_, fragment_age, conv::kWakeFragmentMs,
+                                                 ev.text)) {
+                    ESP_LOGI(kTag, "wake phrase heard");
+                    wake_fragment_.clear();
+                    wake_fragment_ms_ = 0;
+                    mark_awake();
+                } else if (session_awake()) {
+                    mark_awake();
+                } else if (conv::pending_wake_fragment(ev.text)) {
+                    // "retro" and "bot" often arrive as two transcripts. Keep
+                    // the first half so the next one can complete it.
+                    wake_fragment_.assign(ev.text);
+                    wake_fragment_ms_ = now;
+                } else if (!conv::wake_fragment_hold_open(
+                               !wake_fragment_.empty() && conv::pending_wake_fragment(wake_fragment_),
+                               fragment_age, conv::kWakeFragmentMs, hold_age, conv::kWakeHoldMs)) {
+                    wake_fragment_.clear();
+                    wake_fragment_ms_ = 0;
+                }
+                if (hold_for_wake_) {
+                    const std::uint32_t frag_age =
+                        (wake_fragment_.empty() || wake_fragment_ms_ == 0)
+                            ? (conv::kWakeFragmentMs + 1)
+                            : (now_ms() - wake_fragment_ms_);
+                    const bool pending =
+                        !wake_fragment_.empty() && conv::pending_wake_fragment(wake_fragment_);
+                    if (session_awake()) {
+                        release_wake_hold();
+                    } else if (conv::wake_fragment_hold_open(pending, frag_age, conv::kWakeFragmentMs,
+                                                            hold_age, conv::kWakeHoldMs)) {
+                        ESP_LOGI(kTag, "partial wake fragment still open — not rejecting this turn");
+                    } else {
+                        ESP_LOGI(kTag, "ignoring speech without wake phrase");
+                        reject_unwoken_turn();
+                    }
                 }
             }
             break;
@@ -1498,11 +1558,25 @@ private:
         }
     }
 
+    static const char* local_name(Local s)
+    {
+        switch (s) {
+        case Local::Init: return "Init";
+        case Local::Listening: return "Listening";
+        case Local::Thinking: return "Thinking";
+        case Local::Speaking: return "Speaking";
+        case Local::Yielded: return "Yielded";
+        }
+        return "?";
+    }
+
     SharedState& state_;
     std::string api_key_;
     config::Provider provider_;
     board::Si12tTouch* touch_; // top touch sensor for barge-in (may be null)
     std::uint32_t last_screen_wake_ms_{0};
+    // One log per latched tap while the session cannot take it yet.
+    bool screen_tap_noted_{false};
     // Awake until this uptime. 0 means the wake phrase or a screen tap is
     // still required. Sliding window, extended by each accepted turn.
     std::uint32_t awake_until_ms_{0};
@@ -1516,10 +1590,6 @@ private:
     bool await_fresh_audio_{false};
 
     static constexpr std::uint32_t kAwakeWindowMs = 120000;
-    // Transcription often lands after the audio. Dropping the turn at 4 s
-    // was cancelling a real "retro bot" whose text had not arrived yet.
-    static constexpr std::uint32_t kWakeHoldMs = 7000;
-    static constexpr std::uint32_t kWakeFragmentMs = 3000;
     std::string wake_fragment_;
     std::uint32_t wake_fragment_ms_{0};
 
@@ -1531,58 +1601,6 @@ private:
     void mark_awake()
     {
         awake_until_ms_ = now_ms() + kAwakeWindowMs;
-    }
-
-    // "retro bot", "retro-bot", and "retrobot". "hey retro" does not wake.
-    static bool wake_word_at(std::string_view lower, std::string_view word, std::size_t pos)
-    {
-        const bool left = pos == 0 ||
-                          !((lower[pos - 1] >= 'a' && lower[pos - 1] <= 'z') ||
-                            (lower[pos - 1] >= '0' && lower[pos - 1] <= '9'));
-        const std::size_t end = pos + word.size();
-        const bool right = end >= lower.size() ||
-                           !((lower[end] >= 'a' && lower[end] <= 'z') ||
-                             (lower[end] >= '0' && lower[end] <= '9'));
-        return left && right;
-    }
-
-    static bool wake_phrase(std::string_view text)
-    {
-        std::string lower;
-        std::string compact;
-        lower.reserve(text.size());
-        compact.reserve(text.size());
-        for (unsigned char c : text) {
-            if (c >= 'A' && c <= 'Z') c = static_cast<unsigned char>(c - 'A' + 'a');
-            lower.push_back(static_cast<char>(c));
-            if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) compact.push_back(static_cast<char>(c));
-        }
-        if (compact.find("retrobot") != std::string::npos) return true;
-        const bool retro = [&] {
-            for (std::size_t pos = 0; (pos = lower.find("retro", pos)) != std::string::npos; ++pos) {
-                if (wake_word_at(lower, "retro", pos)) return true;
-            }
-            return false;
-        }();
-        if (!retro) return false;
-        for (std::size_t pos = 0; (pos = lower.find("bot", pos)) != std::string::npos; ++pos) {
-            if (wake_word_at(lower, "bot", pos)) return true;
-        }
-        return false;
-    }
-
-    // The server often splits the two words into back-to-back transcripts.
-    bool accept_wake_transcript(std::string_view text) const
-    {
-        if (wake_phrase(text)) return true;
-        if (wake_fragment_.empty() || wake_fragment_ms_ == 0) return false;
-        if (now_ms() - wake_fragment_ms_ > kWakeFragmentMs) return false;
-        std::string joined;
-        joined.reserve(wake_fragment_.size() + 1 + text.size());
-        joined.append(wake_fragment_);
-        joined.push_back(' ');
-        joined.append(text.data(), text.size());
-        return wake_phrase(joined);
     }
 
     void release_wake_hold()
@@ -1597,6 +1615,8 @@ private:
     void reject_unwoken_turn()
     {
         hold_for_wake_ = false;
+        wake_fragment_.clear();
+        wake_fragment_ms_ = 0;
         (void)client_->cancel_response();
         assistant_pcm_.clear();
         pending_chunks_.clear();
