@@ -33,6 +33,7 @@ idf_component_register(
         espressif__mdns
         lwip
         esp_netif
+        conversation
     # NB: settings_wifi.html is NOT listed in EMBED_TXTFILES; the in-page
     # Avatar DSL editor needs the JS compiler bundle inlined into it, which
     # is done by `tools/avatar_dsl/inject.mjs` at build time. The processed

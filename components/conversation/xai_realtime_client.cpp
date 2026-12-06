@@ -17,6 +17,7 @@
 #include <cJSON.h>
 #include <esp_crt_bundle.h>
 #include <esp_log.h>
+#include <esp_tls.h>
 #include <esp_timer.h>
 #include <esp_websocket_client.h>
 #include <freertos/FreeRTOS.h>
@@ -58,6 +59,273 @@ bool model_is_public(std::string_view model) {
         }
     }
     return true;
+}
+
+constexpr const char* kUserAgent = "ESP32 Websocket Client";
+
+bool is_ws_space(unsigned char c) {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\0';
+}
+
+std::string trim_key(std::string_view in) {
+    std::size_t begin = 0;
+    std::size_t end = in.size();
+    while (begin < end && is_ws_space(static_cast<unsigned char>(in[begin]))) {
+        ++begin;
+    }
+    while (end > begin && is_ws_space(static_cast<unsigned char>(in[end - 1]))) {
+        --end;
+    }
+    return std::string{in.substr(begin, end - begin)};
+}
+
+std::string json_escape(std::string_view in) {
+    std::string out;
+    out.reserve(in.size());
+    for (const unsigned char c : in) {
+        switch (c) {
+        case '"':
+            out += "\\\"";
+            break;
+        case '\\':
+            out += "\\\\";
+            break;
+        case '\n':
+            out += "\\n";
+            break;
+        case '\r':
+            out += "\\r";
+            break;
+        case '\t':
+            out += "\\t";
+            break;
+        default:
+            if (c < 0x20) {
+                char buf[8];
+                std::snprintf(buf, sizeof(buf), "\\u%04x", c);
+                out += buf;
+            } else {
+                out += static_cast<char>(c);
+            }
+            break;
+        }
+    }
+    return out;
+}
+
+void scrub_secret(std::string& text, std::string_view secret) {
+    if (secret.size() < 8) {
+        return;
+    }
+    for (;;) {
+        const auto pos = text.find(secret);
+        if (pos == std::string::npos) {
+            break;
+        }
+        text.replace(pos, secret.size(), "[redacted]");
+    }
+}
+
+bool header_name_ok(std::string_view name) {
+    auto lower = std::string{name};
+    for (char& c : lower) {
+        if (c >= 'A' && c <= 'Z') {
+            c = static_cast<char>(c - 'A' + 'a');
+        }
+    }
+    if (lower.starts_with("x-")) {
+        return true;
+    }
+    return lower == "server" || lower == "cf-ray" || lower == "cf-cache-status" || lower == "content-type" ||
+           lower == "content-length" || lower == "www-authenticate" || lower == "retry-after";
+}
+
+bool header_value_sensitive(std::string_view name, std::string_view value) {
+    auto lower = std::string{name};
+    for (char& c : lower) {
+        if (c >= 'A' && c <= 'Z') {
+            c = static_cast<char>(c - 'A' + 'a');
+        }
+    }
+    if (lower.find("cookie") != std::string::npos || lower.find("authorization") != std::string::npos ||
+        lower.find("key") != std::string::npos || lower.find("token") != std::string::npos ||
+        lower.find("secret") != std::string::npos) {
+        return true;
+    }
+    auto v = std::string{value};
+    for (char& c : v) {
+        if (c >= 'A' && c <= 'Z') {
+            c = static_cast<char>(c - 'A' + 'a');
+        }
+    }
+    return v.find("bearer ") != std::string::npos || v.find("xai-") != std::string::npos;
+}
+
+struct HandshakeSnap {
+    int status = 0;
+    std::string cf_ray;
+    std::string body;
+    std::int64_t at_us = 0;
+};
+
+std::mutex g_hs_mu;
+HandshakeSnap g_hs;
+
+// Second read of the same upgrade. transport_ws already consumed the original
+// 403 and only kept the status code. This asks again so the body is visible.
+void capture_rejected_upgrade(const std::string& key, const std::string& model, const std::string& extra_headers) {
+    esp_tls_t* tls = esp_tls_init();
+    if (tls == nullptr) {
+        ESP_LOGE(kTag, "upgrade probe: tls init failed");
+        return;
+    }
+    esp_tls_cfg_t cfg{};
+    cfg.crt_bundle_attach = esp_crt_bundle_attach;
+    cfg.timeout_ms = 4000;
+    const char* host = kRealtimeHost;
+    if (esp_tls_conn_new_sync(host, static_cast<int>(std::strlen(host)), kRealtimePort, &cfg, tls) != 1) {
+        ESP_LOGE(kTag, "upgrade probe: tls connect failed");
+        esp_tls_conn_destroy(tls);
+        return;
+    }
+
+    const std::string path = std::string{kRealtimePath} + "?model=" + model;
+    std::string req = "GET " + path + " HTTP/1.1\r\n";
+    req += "Host: ";
+    req += host;
+    req += "\r\n";
+    req += "User-Agent: ";
+    req += kUserAgent;
+    req += "\r\n";
+    req += "Upgrade: websocket\r\nConnection: Upgrade\r\n";
+    req += "Sec-WebSocket-Version: 13\r\n";
+    req += "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
+    req += "Authorization: Bearer " + key + "\r\n";
+    if (!extra_headers.empty()) {
+        req += extra_headers;
+        if (!extra_headers.ends_with("\r\n") && !extra_headers.ends_with("\n")) {
+            req += "\r\n";
+        }
+    }
+    req += "\r\n";
+
+    std::size_t sent = 0;
+    while (sent < req.size()) {
+        const ssize_t n = esp_tls_conn_write(tls, req.data() + sent, req.size() - sent);
+        if (n <= 0) {
+            ESP_LOGE(kTag, "upgrade probe: write failed");
+            esp_tls_conn_destroy(tls);
+            return;
+        }
+        sent += static_cast<std::size_t>(n);
+    }
+
+    std::string raw;
+    raw.resize(2048);
+    std::size_t got = 0;
+    const std::int64_t deadline = esp_timer_get_time() + 2500LL * 1000LL;
+    while (got < raw.size() && esp_timer_get_time() < deadline) {
+        const ssize_t n = esp_tls_conn_read(tls, raw.data() + got, raw.size() - got);
+        if (n > 0) {
+            got += static_cast<std::size_t>(n);
+            if (raw.find("\r\n\r\n") != std::string::npos && got > raw.find("\r\n\r\n") + 4 + 32) {
+                break;
+            }
+            continue;
+        }
+        break;
+    }
+    esp_tls_conn_destroy(tls);
+    raw.resize(got);
+    scrub_secret(raw, key);
+
+    const auto split = raw.find("\r\n\r\n");
+    const std::string headers = split == std::string::npos ? raw : raw.substr(0, split);
+    std::string body = split == std::string::npos ? std::string{} : raw.substr(split + 4);
+    if (body.size() > 600) {
+        body.resize(600);
+    }
+
+    std::string status_line = headers;
+    const auto eol = status_line.find("\r\n");
+    if (eol != std::string::npos) {
+        status_line.resize(eol);
+    }
+    if (status_line.size() > 180) {
+        status_line.resize(180);
+    }
+    ESP_LOGE(kTag, "upgrade rejected line=\"%s\" bytes=%u", status_line.c_str(), static_cast<unsigned>(got));
+
+    int status = 0;
+    if (status_line.starts_with("HTTP/")) {
+        const auto sp = status_line.find(' ');
+        if (sp != std::string::npos) {
+            status = std::atoi(status_line.c_str() + sp + 1);
+        }
+    }
+
+    std::string cf_ray;
+    std::string_view rest = headers;
+    if (const auto first = rest.find("\r\n"); first != std::string_view::npos) {
+        rest.remove_prefix(first + 2);
+    }
+    while (!rest.empty()) {
+        const auto nl = rest.find("\r\n");
+        const std::string_view line = nl == std::string_view::npos ? rest : rest.substr(0, nl);
+        if (nl == std::string_view::npos) {
+            rest = {};
+        } else {
+            rest.remove_prefix(nl + 2);
+        }
+        const auto colon = line.find(':');
+        if (colon == std::string_view::npos) {
+            continue;
+        }
+        std::string_view name = line.substr(0, colon);
+        std::string_view value = line.substr(colon + 1);
+        while (!value.empty() && (value.front() == ' ' || value.front() == '\t')) {
+            value.remove_prefix(1);
+        }
+        if (value.size() > 180) {
+            value = value.substr(0, 180);
+        }
+        std::string name_s{name};
+        for (char& c : name_s) {
+            if (c >= 'A' && c <= 'Z') {
+                c = static_cast<char>(c - 'A' + 'a');
+            }
+        }
+        if (name_s == "cf-ray") {
+            cf_ray = std::string{value};
+        }
+        if (!header_name_ok(name)) {
+            if (name_s.find("cookie") != std::string::npos) {
+                ESP_LOGI(kTag, "upgrade hdr %.*s=(redacted)", static_cast<int>(name.size()), name.data());
+            }
+            continue;
+        }
+        if (header_value_sensitive(name, value)) {
+            ESP_LOGI(kTag, "upgrade hdr %.*s=(redacted)", static_cast<int>(name.size()), name.data());
+            continue;
+        }
+        ESP_LOGI(kTag, "upgrade hdr %.*s=%.*s", static_cast<int>(name.size()), name.data(), static_cast<int>(value.size()),
+                 value.data());
+    }
+
+    std::string body_log = body;
+    for (char& c : body_log) {
+        const auto u = static_cast<unsigned char>(c);
+        if (u < 0x20 || u == 0x7f) {
+            c = ' ';
+        }
+    }
+    ESP_LOGI(kTag, "upgrade body (%u bytes) %s", static_cast<unsigned>(body_log.size()), body_log.c_str());
+
+    std::lock_guard<std::mutex> lock(g_hs_mu);
+    g_hs.status = status;
+    g_hs.cf_ray = cf_ray;
+    g_hs.body = body;
+    g_hs.at_us = esp_timer_get_time();
 }
 
 // Hot-path scratch sized for this many wire bytes per push_audio chunk.
@@ -164,6 +432,20 @@ public:
         b64_scratch_.assign(b64_cap, '\0');
         json_scratch_.assign(b64_cap + 128, '\0');
 
+        const std::string raw_key = api_key_;
+        const bool trailing_ws =
+            !raw_key.empty() && is_ws_space(static_cast<unsigned char>(raw_key.back()));
+        const bool embedded_nul = raw_key.find('\0') != std::string::npos;
+        api_key_ = trim_key(raw_key);
+        const bool prefix_xai = api_key_.starts_with("xai-");
+        ESP_LOGI(kTag, "xai key_len=%u trimmed_len=%u prefix_xai=%d trailing_ws=%d embedded_nul=%d",
+                 static_cast<unsigned>(raw_key.size()), static_cast<unsigned>(api_key_.size()), prefix_xai ? 1 : 0,
+                 trailing_ws ? 1 : 0, embedded_nul ? 1 : 0);
+        ESP_LOGI(kTag,
+                 "upgrade request host=%s port=%d path=%s authorization=Bearer ua=\"%s\" origin=(none) "
+                 "subprotocol=(none)",
+                 kRealtimeHost, kRealtimePort, kRealtimePath, kUserAgent);
+
         const std::string uri = std::string{kRealtimeUriPrefix} + config_.model;
         time_t wall = 0;
         time(&wall);
@@ -212,6 +494,7 @@ public:
         cfg.keep_alive_idle = 10;
         cfg.keep_alive_interval = 5;
         cfg.keep_alive_count = 3;
+        cfg.user_agent = kUserAgent;
 
         client_ = esp_websocket_client_init(&cfg);
         if (client_ == nullptr) {
@@ -415,6 +698,31 @@ public:
         return tx_evicted_total_.load(std::memory_order_relaxed);
     }
 
+    int last_upgrade_status() const {
+        return last_http_status_.load(std::memory_order_relaxed);
+    }
+
+    void describe_rejected_upgrade() {
+        const int status = last_http_status_.load(std::memory_order_relaxed);
+        if (status <= 0 || status == 101) {
+            return;
+        }
+        const std::int64_t now = esp_timer_get_time();
+        {
+            std::lock_guard<std::mutex> lock(g_hs_mu);
+            if (g_hs.status == status && g_hs.at_us != 0 && now - g_hs.at_us < 20LL * 1000 * 1000) {
+                return;
+            }
+        }
+        ESP_LOGW(kTag, "reading the non-101 upgrade response (http=%d)", status);
+        capture_rejected_upgrade(api_key_, config_.model, config_.extra_headers);
+        std::lock_guard<std::mutex> lock(g_hs_mu);
+        if (g_hs.status == 0) {
+            g_hs.status = status;
+        }
+        g_hs.at_us = esp_timer_get_time();
+    }
+
     void update_instructions(std::string instructions) {
         config_.instructions = std::move(instructions);
         if (client_ != nullptr) {
@@ -603,6 +911,7 @@ private:
         switch (event_id) {
         case WEBSOCKET_EVENT_CONNECTED:
             ESP_LOGI(kTag, "WEBSOCKET_EVENT_CONNECTED");
+            last_http_status_.store(101, std::memory_order_relaxed);
             session_update_waiting_.store(false, std::memory_order_relaxed);
             send_session_update_now();
             break;
@@ -615,6 +924,9 @@ private:
             // line's errno is often the stale EINPROGRESS from connect().
             if (data != nullptr) {
                 const esp_websocket_error_codes_t& err = data->error_handle;
+                if (err.esp_ws_handshake_status_code > 0) {
+                    last_http_status_.store(err.esp_ws_handshake_status_code, std::memory_order_relaxed);
+                }
                 ESP_LOGW(kTag,
                          "WEBSOCKET_EVENT_DISCONNECTED type=%d tls_err=%s (0x%x) mbedtls=%d flags=0x%x http=%d "
                          "sock_errno=%d",
@@ -628,6 +940,9 @@ private:
             emit_error(ConversationError::NotConnected, "websocket disconnected");
             break;
         case WEBSOCKET_EVENT_ERROR:
+            if (data != nullptr && data->error_handle.esp_ws_handshake_status_code > 0) {
+                last_http_status_.store(data->error_handle.esp_ws_handshake_status_code, std::memory_order_relaxed);
+            }
             if (data != nullptr && data->data_ptr != nullptr &&
                 std::strstr(data->data_ptr, "Header size exceeded") != nullptr) {
                 // transport_ws stops reading once the upgrade buffer is full,
@@ -972,6 +1287,7 @@ private:
 
     bool session_updated_{false};
     std::atomic<bool> session_update_waiting_{false};
+    std::atomic<int> last_http_status_{0};
     // TEMP: per-chunk sequence counter for the push_audio diagnostic log.
     std::uint32_t audio_seq_{0};
     bool pending_tool_call_{false};
@@ -1061,6 +1377,23 @@ tl::expected<void, ConversationError> XaiRealtimeClient::speak_verbatim(std::str
 
 ConversationState XaiRealtimeClient::state() const {
     return impl_->state();
+}
+
+int XaiRealtimeClient::last_upgrade_status() const {
+    return impl_->last_upgrade_status();
+}
+
+void XaiRealtimeClient::describe_rejected_upgrade() {
+    impl_->describe_rejected_upgrade();
+}
+
+std::string xai_last_handshake_json() {
+    std::lock_guard<std::mutex> lock(g_hs_mu);
+    if (g_hs.status == 0 && g_hs.body.empty() && g_hs.cf_ray.empty()) {
+        return "{}";
+    }
+    return std::string{"{\"status\":"} + std::to_string(g_hs.status) + ",\"cf_ray\":\"" + json_escape(g_hs.cf_ray) +
+           "\",\"body_snippet\":\"" + json_escape(g_hs.body) + "\"}";
 }
 
 } // namespace stackchan::conversation

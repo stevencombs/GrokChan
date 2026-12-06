@@ -572,13 +572,23 @@ private:
             // capped at 30 s. After the n-th failure the backoff is 500 ms × 2^(n-1), i.e.
             // 500 / 1k / 2k / 4k / 8k / 16k / 30k. The first failure adds no wait here,
             // so a brief glitch does not cause a noticeable delay.
-            const std::uint32_t backoff_ms = reconnect_backoff_ms(consecutive_recover_failures_);
-            ESP_LOGW(kTag, "session recovery: attempt %u, backoff %u ms", consecutive_recover_failures_,
-                     static_cast<unsigned>(backoff_ms));
-            if (consecutive_recover_failures_ > 1) {
+            const int http = xai_ != nullptr ? xai_->last_upgrade_status() : 0;
+            // 401/403 is the server refusing the upgrade. A fast retry just
+            // hammers Cloudflare. Read the rejection once, then wait.
+            const bool refused = http == 401 || http == 403;
+            if (refused && xai_ != nullptr) {
+                xai_->describe_rejected_upgrade();
+            }
+            std::uint32_t backoff_ms = reconnect_backoff_ms(consecutive_recover_failures_);
+            if (refused) {
+                backoff_ms = std::max(backoff_ms, static_cast<std::uint32_t>(30u * 1000u));
+            }
+            ESP_LOGW(kTag, "session recovery: attempt %u, backoff %u ms http=%d", consecutive_recover_failures_,
+                     static_cast<unsigned>(backoff_ms), http);
+            if (consecutive_recover_failures_ > 1 || refused) {
                 // Skip the wait on the first try so transient blips don't
                 // visibly delay reconnect; back off only when failures
-                // pile up.
+                // pile up. A 401/403 always waits.
                 if (!delay_reconnect(backoff_ms, /*allow_audio_abort=*/true)) {
                     return;
                 }

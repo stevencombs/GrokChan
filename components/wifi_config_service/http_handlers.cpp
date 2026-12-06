@@ -14,6 +14,8 @@
 #include <wifi_config_service/mcp_events.hpp>
 #include <wifi_config_service/netdiag.hpp>
 
+#include <conversation/xai_realtime_client.hpp>
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -434,7 +436,8 @@ esp_err_t handle_status_get(httpd_req_t* req)
     body += "\"servo_yaw_raw\":" + std::to_string(pos.yaw_raw) + ",";
     body += "\"servo_pitch_raw\":" + std::to_string(pos.pitch_raw) + ",";
     body += "\"board\":" + std::to_string(g_board_kind) + ",";
-    body += "\"netdiag\":" + netdiag_json();
+    body += "\"netdiag\":" + netdiag_json() + ",";
+    body += "\"xai_last_handshake\":" + conversation::xai_last_handshake_json();
     body += "}";
     return send_json(req, body);
 }
