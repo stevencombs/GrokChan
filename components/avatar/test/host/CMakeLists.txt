@@ -38,3 +38,8 @@ target_include_directories(avatar_test_overlay_publish PRIVATE
 target_link_libraries(avatar_test_overlay_publish PRIVATE pthread)
 target_compile_options(avatar_test_overlay_publish PRIVATE -Wall -Wextra)
 add_test(NAME overlay_publish COMMAND avatar_test_overlay_publish)
+
+add_executable(avatar_test_framed_face test_framed_face.cpp)
+target_include_directories(avatar_test_framed_face PRIVATE ${REPO_ROOT}/main)
+target_compile_options(avatar_test_framed_face PRIVATE -Wall -Wextra)
+add_test(NAME framed_face COMMAND avatar_test_framed_face)

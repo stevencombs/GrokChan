@@ -14,6 +14,7 @@
 
 #include "aora_face.hpp"
 #include "avatar/avatar.hpp"
+#include "framed_face.hpp"
 #include "avatar/canvas.hpp"
 #include "avatar/canvas_m5gfx.hpp"
 #include "face_config.hpp"
@@ -40,12 +41,10 @@ using avatar::RichCanvas;
 // Battery glyph on the same row as the awake dot. `margin` is the gap
 // from the right screen edge to the nub, matching the dot's gap from the
 // left edge. The percent uses the built-in font, not the large caption font.
-void draw_battery(RichCanvas& canvas, int pct, int margin) {
+void draw_battery_at(RichCanvas& canvas, int pct, int x, int y) {
     constexpr int body_w = 24;
     constexpr int body_h = 12;
     constexpr int nub_w = 3;
-    const int x = canvas.width() - margin - body_w - nub_w;
-    const int y = 8;
     const std::uint16_t outline = canvas.color565(235, 235, 235);
     const std::uint16_t empty = canvas.color565(16, 16, 16);
     std::uint16_t fill = canvas.color565(80, 220, 120);
@@ -75,6 +74,13 @@ void draw_battery(RichCanvas& canvas, int pct, int margin) {
         canvas.setTextDatum(lgfx::textdatum_t::middle_right);
         canvas.drawString(buf, x - 3, y + body_h / 2);
     }
+}
+
+void draw_battery(RichCanvas& canvas, int pct, int margin) {
+    constexpr int body_w = 24;
+    constexpr int nub_w = 3;
+    const int x = canvas.width() - margin - body_w - nub_w;
+    draw_battery_at(canvas, pct, x, 8);
 }
 
 // Solid red awake dot. Diameter matches the battery body so the centres
@@ -277,7 +283,8 @@ void render_task_entry(void* arg) {
             }
         }
         const std::uint32_t activity_seq = args.state->face.activity_seq.load(std::memory_order_relaxed);
-        if (activity_seq != last_activity_seq) {
+        const bool activity_edge = activity_seq != last_activity_seq;
+        if (activity_edge) {
             last_activity_seq = activity_seq;
             avatar.note_activity();
         }
@@ -300,40 +307,58 @@ void render_task_entry(void* arg) {
             last_balloon_version = balloon_version;
         }
 
-        // Grok (Avatar VM) is the only face.
-        {
-            // aora eye rings: build this frame's eye shape from the expression weights after the previous
-            // tick (one frame late, not visible); the VM reads them through the Var::RingBase range.
+        // CoreS3 320×240 gets the retro bezel face. Other panels keep the
+        // avatar VM. The PSRAM framebuffer is cleared every frame, so the
+        // bezel is painted again with the visor; one sprite push, no flicker.
+        const bool framed = canvas_w == 320 && canvas_h == 240 && !args.circular_display;
+        const bool talking = static_cast<avatar::VoiceState>(voice) == avatar::VoiceState::Speaking;
+        bool dance_happy = false;
+        if ((overlay_cmd & app::SharedState::kOverlayValidBit) != 0) {
+            const auto expr = static_cast<avatar::Expression>((overlay_cmd >> 15) & 0xFF);
+            dance_happy = expr == avatar::Expression::Happy;
+        }
+        static framed_face::Clock face_clock;
+        const auto pose = face_clock.update(now_ms, mouth_open, talking, dance_happy, activity_edge);
+
+        if (framed) {
+            canvas.begin_frame(canvas.color565(0, 0, 0));
+            framed_face::draw(canvas, pose, true);
+        } else {
             static float ring_buf[aora::kOutFloats];
             aora::compose(avatar.draw_context(), now_ms, ring_buf);
             avatar.set_eye_ring_buffer(ring_buf);
-            // avatar.tick() opens the frame (begin_frame) and draws the face;
-            // overlays compose into the same frame; end_frame() presents.
             avatar.tick(now_ms, canvas);
         }
 
-        // Shared inset: the dot's left edge and the battery nub's right edge
-        // are the same distance from their screen edges. Round panels use
-        // the inscribed-square inset so both stay on the visible circle.
-        const int hud_margin = args.circular_display ? static_cast<int>(canvas_w * (1.0f - 0.70710678f) * 0.5f) + 4 : 8;
-
-        // Battery level sits on the face. pct stays -1 until the boot sample.
         const int bat_pct = state->battery.pct.load(std::memory_order_relaxed);
         const bool gauge_shown = bat_pct >= 0;
-        if (gauge_shown) {
-            draw_battery(canvas, bat_pct, hud_margin);
-        }
-
-        if (awake_icon) {
-            draw_awake_dot(canvas, hud_margin);
-        }
-
-        // Mute badge, below the battery gauge when both are up. Round
-        // panels (StopWatch) inset it to the inscribed square so it stays
-        // on the visible circle.
-        if (state->speaker.muted.load(std::memory_order_relaxed)) {
-            const int inset = args.circular_display ? static_cast<int>(canvas_w * (1.0f - 0.70710678f) * 0.5f) + 4 : 6;
-            draw_mute_badge(canvas, inset, inset);
+        const bool muted = state->speaker.muted.load(std::memory_order_relaxed);
+        if (framed) {
+            if (gauge_shown) {
+                draw_battery_at(canvas, bat_pct, 261, 16);
+            }
+            if (awake_icon) {
+                canvas.fillCircle(28, 22, 6, canvas.color565(181, 30, 24));
+            }
+            // Bottom tan band, below the black lip (ends at y=204) and
+            // inside the r=20 corner, so the badge stays on the bezel.
+            if (muted) {
+                draw_mute_badge(canvas, 36, 210);
+            }
+        } else {
+            const int hud_margin =
+                args.circular_display ? static_cast<int>(canvas_w * (1.0f - 0.70710678f) * 0.5f) + 4 : 8;
+            if (gauge_shown) {
+                draw_battery(canvas, bat_pct, hud_margin);
+            }
+            if (awake_icon) {
+                draw_awake_dot(canvas, hud_margin);
+            }
+            if (muted) {
+                const int inset =
+                    args.circular_display ? static_cast<int>(canvas_w * (1.0f - 0.70710678f) * 0.5f) + 4 : 6;
+                draw_mute_badge(canvas, inset, inset);
+            }
         }
 
         canvas.end_frame();
