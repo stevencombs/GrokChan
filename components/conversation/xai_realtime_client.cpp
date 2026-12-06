@@ -293,7 +293,9 @@ public:
         return {};
     }
 
-    // A screen tap is a user turn: tell the model, then ask it to speak.
+    // A screen tap speaks a fixed English greeting. The model was answering
+    // the old text turn with a tool call and no audio. force_message is
+    // synthesized speech and does not need response.create.
     tl::expected<void, ConversationError> request_attention()
     {
         std::lock_guard lock{send_mutex_};
@@ -313,26 +315,22 @@ public:
         cJSON* root = cJSON_CreateObject();
         cJSON_AddStringToObject(root, "type", "conversation.item.create");
         cJSON* item = cJSON_AddObjectToObject(root, "item");
-        cJSON_AddStringToObject(item, "type", "message");
-        cJSON_AddStringToObject(item, "role", "user");
+        cJSON_AddStringToObject(item, "type", "force_message");
+        cJSON_AddStringToObject(item, "role", "assistant");
+        cJSON_AddBoolToObject(item, "interruptible", true);
         cJSON* content = cJSON_AddArrayToObject(item, "content");
         cJSON* part = cJSON_CreateObject();
-        cJSON_AddStringToObject(part, "type", "input_text");
-        cJSON_AddStringToObject(part, "text", "The user tapped your screen to wake you.");
+        cJSON_AddStringToObject(part, "type", "output_text");
+        cJSON_AddStringToObject(part, "text", "Hi. I'm retro bot.");
         cJSON_AddItemToArray(content, part);
         const bool item_ok = send_json(root);
         cJSON_Delete(root);
         if (!item_ok) {
             return tl::unexpected{ConversationError::SendFailed};
         }
-
-        cJSON* resp = cJSON_CreateObject();
-        cJSON_AddStringToObject(resp, "type", "response.create");
-        const bool resp_ok = send_json(resp);
-        cJSON_Delete(resp);
-        if (!resp_ok) {
-            return tl::unexpected{ConversationError::SendFailed};
-        }
+        // response.created may still be in flight. Arm cancel so a second
+        // tap can stop this greeting.
+        response_active_.store(true, std::memory_order_relaxed);
         return {};
     }
 
@@ -589,14 +587,18 @@ private:
         if (data == nullptr || data->data_len < 0) {
             return;
         }
-        // Only text frames carry JSON. op_code 0 is a continuation frame —
-        // keep the op_code latched from the first fragment.
+        // op_code 0 is a continuation frame — keep the opcode latched from
+        // the first fragment. Text frames are JSON. Binary frames are µ-law.
         if (data->payload_offset == 0) {
             rx_len_ = 0;
             rx_op_code_ = data->op_code;
         }
-        if (rx_op_code_ != 0x01) {
-            return; // not a text message (ping/pong/binary/close)
+        // 0x01 text JSON, 0x02 binary µ-law. Continuation frames keep the
+        // opcode latched above. Ping, pong, and close are ignored.
+        const bool text = rx_op_code_ == 0x01;
+        const bool binary = rx_op_code_ == 0x02;
+        if (!text && !binary) {
+            return;
         }
         const std::size_t total = static_cast<std::size_t>(data->payload_len);
         if (total >= rx_capacity_) {
@@ -615,8 +617,12 @@ private:
         rx_len_ += chunk;
 
         if (rx_len_ >= total && total > 0) {
-            rx_buffer_[rx_len_] = '\0';
-            parse_server_event(rx_buffer_, rx_len_);
+            if (text) {
+                rx_buffer_[rx_len_] = '\0';
+                parse_server_event(rx_buffer_, rx_len_);
+            } else {
+                emit_wire_audio(reinterpret_cast<const std::uint8_t*>(rx_buffer_), rx_len_);
+            }
             rx_len_ = 0;
         }
     }
@@ -673,6 +679,9 @@ private:
         cJSON* out = cJSON_AddObjectToObject(audio, "output");
         cJSON* out_fmt = cJSON_AddObjectToObject(out, "format");
         cJSON_AddStringToObject(out_fmt, "type", "audio/pcmu");
+        // Spoken audio is raw µ-law frames, not base64 inside JSON. A greeting
+        // is several kilobytes; keeping it out of cJSON avoids dropped frames.
+        cJSON_AddStringToObject(out, "transport", "binary");
 
         cJSON* tools = cJSON_AddArrayToObject(session, "tools");
         cJSON* search = cJSON_CreateObject();
@@ -779,6 +788,7 @@ private:
             handle_function_call_done(root);
         } else if (std::strcmp(type, "response.done") == 0) {
             response_active_.store(false, std::memory_order_relaxed);
+            logged_audio_ = false;
             emit_simple(ConversationEventType::ResponseDone);
             if (!pending_tool_call_) {
                 set_state(ConversationState::Listening);
@@ -802,6 +812,34 @@ private:
         emit(ev);
     }
 
+    void emit_wire_audio(const std::uint8_t* bytes, std::size_t nbytes)
+    {
+        if (bytes == nullptr || nbytes == 0) {
+            return;
+        }
+        std::shared_ptr<std::vector<std::int16_t>> pcm;
+        if (output_is_ulaw_) {
+            pcm = std::make_shared<std::vector<std::int16_t>>(nbytes);
+            for (std::size_t i = 0; i < nbytes; ++i) {
+                (*pcm)[i] = ulaw_to_pcm16(bytes[i]);
+            }
+        } else {
+            pcm = std::make_shared<std::vector<std::int16_t>>(nbytes / sizeof(std::int16_t));
+            std::memcpy(pcm->data(), bytes, pcm->size() * sizeof(std::int16_t));
+        }
+        if (!logged_audio_) {
+            logged_audio_ = true;
+            ESP_LOGI(kTag, "assistant audio %u bytes", static_cast<unsigned>(nbytes));
+        }
+        if (state_.load(std::memory_order_relaxed) != ConversationState::Speaking) {
+            set_state(ConversationState::Speaking);
+        }
+        ConversationEvent ev{};
+        ev.type = ConversationEventType::AssistantAudioChunk;
+        ev.audio = std::move(pcm);
+        emit(ev);
+    }
+
     void handle_audio_delta(const cJSON* root)
     {
         const char* delta = json_str(root, "delta");
@@ -813,27 +851,7 @@ private:
             emit_error(decoded.error(), "audio base64 decode failed");
             return;
         }
-        const auto& bytes = *decoded;
-        std::shared_ptr<std::vector<std::int16_t>> pcm;
-        if (output_is_ulaw_) {
-            // G.711 µ-law: one byte per 8 kHz sample, expand to PCM16.
-            pcm = std::make_shared<std::vector<std::int16_t>>(bytes.size());
-            for (std::size_t i = 0; i < bytes.size(); ++i) {
-                (*pcm)[i] = ulaw_to_pcm16(bytes[i]);
-            }
-        } else {
-            // pcm16: raw little-endian 16-bit samples.
-            pcm = std::make_shared<std::vector<std::int16_t>>(bytes.size() / sizeof(std::int16_t));
-            std::memcpy(pcm->data(), bytes.data(), pcm->size() * sizeof(std::int16_t));
-        }
-
-        if (state_.load(std::memory_order_relaxed) != ConversationState::Speaking) {
-            set_state(ConversationState::Speaking);
-        }
-        ConversationEvent ev{};
-        ev.type = ConversationEventType::AssistantAudioChunk;
-        ev.audio = std::move(pcm);
-        emit(ev);
+        emit_wire_audio(decoded->data(), decoded->size());
     }
 
     void handle_function_call_done(const cJSON* root)
@@ -879,6 +897,7 @@ private:
     std::uint32_t audio_seq_{0};
     bool pending_tool_call_{false};
     bool output_is_ulaw_{false};            // wire codec for assistant audio (g711_ulaw vs pcm16)
+    bool logged_audio_{false};              // one log line per spoken response
     std::atomic<bool> response_active_{false}; // a response is mid-generation (set/cleared from the WS task)
 
     // RX frame reassembly (PSRAM).

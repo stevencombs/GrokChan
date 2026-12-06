@@ -260,7 +260,7 @@ public:
         }
         ESP_LOGI(kTag, "Wi-Fi up, starting %s conversation", provider_name());
 
-        event_queue_ = xQueueCreate(32, sizeof(conv::ConversationEvent*));
+        event_queue_ = xQueueCreate(64, sizeof(conv::ConversationEvent*));
         mic_buf_[0].resize(mic_chunk_samples_);
         mic_buf_[1].resize(mic_chunk_samples_);
 
@@ -396,13 +396,20 @@ private:
         } else if (provider_ == config::Provider::Xai) {
             cfg.model = "grok-voice-latest";
             cfg.voice = "eve";
-            cfg.instructions +=
-                " Your name is retro bot."
-                " You look up weather, news, and other facts with web search, on this robot, "
-                "with no computer in between. Keep the answer short enough to say aloud."
-                " Stay quiet until the user says hey retro bot, or taps your screen."
-                " After either of those, talk with them until the topic ends."
-                " When the user taps your screen, greet them in one short sentence and listen.";
+            // English only. The shared persona tells the model to follow the
+            // user's language, which was coming back as Chinese on this robot.
+            cfg.instructions =
+                "You are retro bot, a small desktop robot. "
+                "You are friendly and you keep every reply short enough to say aloud. "
+                "Always speak English. Never speak Chinese or Japanese. "
+                "Speak the answer yourself. A tool call does not replace speaking. "
+                "You look up weather, news, and other facts with web search on this robot. "
+                "Stay quiet until the user says hey retro bot or taps your screen. "
+                "A screen tap already plays an English greeting. Do not repeat that greeting. "
+                "After the greeting, keep talking with them until they tap the screen again.";
+            if (!system_prompt_.empty()) {
+                cfg.instructions = system_prompt_ + " Always speak English. Never speak Chinese.";
+            }
         } else {
             cfg.model = CONFIG_STACKCHAN_OPENAI_REALTIME_MODEL;
             cfg.voice = CONFIG_STACKCHAN_OPENAI_VOICE;
@@ -633,8 +640,7 @@ private:
         state_.conv.status.store(cs, std::memory_order_relaxed);
     }
 
-    // A face tap asks the assistant to speak. While a reply is already in
-    // flight, stop it first so the greeting is the new turn. Taps that
+    // First face tap starts a session. The next tap ends it. Taps that
     // arrive before the session is up stay latched.
     void maybe_screen_wake()
     {
@@ -644,16 +650,24 @@ private:
         }
         const std::uint32_t now = now_ms();
         state_.screen_wake_request.store(false, std::memory_order_relaxed);
-        if (now - last_screen_wake_ms_ < 2000) return;
+        if (now - last_screen_wake_ms_ < 450) return;
 
-        if (local_ == Local::Speaking) {
-            barge_in();
-        } else if (local_ == Local::Thinking) {
-            (void)client_->cancel_response();
-            enter_listening();
+        // Awake, or still speaking after the window slid: this tap ends it.
+        // A Thinking turn that is still asleep is noise, and a tap opens.
+        if (session_awake() || local_ == Local::Speaking) {
+            close_voice_session();
+            last_screen_wake_ms_ = now;
+            ESP_LOGI(kTag, "screen tap closed the session");
+            return;
         }
-        // A tap is a wake. Enter Thinking before the greeting audio arrives,
-        // or the playback path drops every chunk while we are still Listening.
+
+        discard_reply_ = false;
+        await_fresh_audio_ = true;
+        if (local_ == Local::Thinking) {
+            (void)client_->cancel_response();
+        }
+        // Enter Thinking before the greeting audio arrives, or playback
+        // drops every chunk while we are still Listening.
         mark_awake();
         hold_for_wake_ = false;
         set_local(Local::Thinking);
@@ -662,11 +676,29 @@ private:
         auto sent = client_->request_attention();
         if (!sent) {
             ESP_LOGW(kTag, "screen wake not sent");
+            awake_until_ms_ = 0;
             enter_listening();
             return;
         }
         last_screen_wake_ms_ = now;
         ESP_LOGI(kTag, "screen tap woke the assistant");
+    }
+
+    void close_voice_session()
+    {
+        discard_reply_ = true;
+        awake_until_ms_ = 0;
+        hold_for_wake_ = false;
+        M5.Speaker.stop();
+        (void)client_->cancel_response();
+        assistant_pcm_.clear();
+        pending_chunks_.clear();
+        audio_complete_ = false;
+        assistant_text_.clear();
+        state_.clear_balloon();
+        if (local_ != Local::Listening) {
+            enter_listening();
+        }
     }
 
     void service_state()
@@ -795,7 +827,7 @@ private:
         ESP_LOGI(kTag, "barge-in: user touched the head, interrupting reply");
         M5.Speaker.stop();
         (void)client_->cancel_response();
-        state_.set_balloon_text("我在呢？", /*hold_ms=*/1500);
+        state_.set_balloon_text("I'm here.", /*hold_ms=*/1500);
         log_playback_metrics();
         enter_listening();
     }
@@ -894,6 +926,9 @@ private:
         vTaskDelay(kI2sSettle);
         state_.face.mouth_open.store(0.0f, std::memory_order_relaxed);
         log_playback_metrics();
+        // The reply ended. The conversation stays open until the next
+        // screen tap, or until this idle window runs out.
+        if (awake_until_ms_ != 0) mark_awake();
         enter_listening();
     }
 
@@ -1020,9 +1055,12 @@ private:
             break;
 
         case conv::ConversationEventType::UserTranscript:
+            if (discard_reply_) break;
             ESP_LOGI(kTag, "user: %s", ev.text.c_str());
             state_.note_face_activity();
-            if (!ev.text.empty()) {
+            // Only accepted turns get a balloon. Asleep noise was showing
+            // up as a Chinese prompt.
+            if (!ev.text.empty() && (wake_phrase(ev.text) || session_awake())) {
                 state_.set_balloon_text(ev.text, /*hold_ms=*/2500);
             }
             if (wake_phrase(ev.text)) {
@@ -1042,10 +1080,12 @@ private:
             break;
 
         case conv::ConversationEventType::AssistantTextDelta:
+            if (discard_reply_) break;
             assistant_text_ += ev.text;
             break;
 
         case conv::ConversationEventType::AssistantTextDone:
+            if (discard_reply_) break;
             if (!ev.text.empty()) {
                 assistant_text_ = ev.text;
             }
@@ -1056,6 +1096,7 @@ private:
             break;
 
         case conv::ConversationEventType::AssistantAudioChunk:
+            if (discard_reply_) break;
             // A reply can start before speech_stopped (screen tap, or the
             // server beginning audio while we are still marked Listening).
             // Accept those chunks, or the speaker stays silent.
@@ -1067,6 +1108,7 @@ private:
             }
             // Ignore late chunks for a turn we already abandoned (barge-in).
             if (ev.audio && (local_ == Local::Thinking || local_ == Local::Speaking)) {
+                await_fresh_audio_ = false;
                 const std::int64_t recv = now_us();
                 if (ev.emit_us > 0) {
                     recv_lag_us_.record(static_cast<float>(recv - ev.emit_us));
@@ -1084,10 +1126,17 @@ private:
             break;
 
         case conv::ConversationEventType::AssistantAudioDone:
+            // Stay discarded until response.done. Clearing the flag here let
+            // a cancelled greeting's done-event end the next tap.
+            if (discard_reply_) break;
+            // A tool-only turn emits audio.done with no samples. Marking the
+            // reply complete there made the spoken follow-up get cut off
+            // before the speaker started.
+            if (assistant_pcm_.empty()) break;
             audio_complete_ = true;
             // Reply shorter than the jitter buffer — it never tripped the
             // streaming start, so begin playback now.
-            if (!hold_for_wake_ && local_ == Local::Thinking && !assistant_pcm_.empty()) {
+            if (!hold_for_wake_ && local_ == Local::Thinking) {
                 tool_pending_ = false;
                 start_speaking();
             }
@@ -1111,6 +1160,17 @@ private:
             break;
 
         case conv::ConversationEventType::ResponseDone:
+            if (discard_reply_) {
+                discard_reply_ = false;
+                assistant_pcm_.clear();
+                pending_chunks_.clear();
+                audio_complete_ = false;
+                if (local_ != Local::Listening) enter_listening();
+                break;
+            }
+            // Done-event from the greeting we just cancelled. The new tap
+            // is still waiting for its own audio.
+            if (await_fresh_audio_ && assistant_pcm_.empty()) break;
             // The response that carried a tool call ends here, but a follow-up
             // response (the model's actual reply) is still coming after we
             // submit the tool result — stay in Thinking and wait for it.
@@ -1133,7 +1193,7 @@ private:
                                          ev.error == conv::ConversationError::TransportInit;
             if (transport_error) {
                 ESP_LOGE(kTag, "transport error: %s — reconnecting", ev.text.c_str());
-                state_.set_balloon_text("连接错误", /*hold_ms=*/3000);
+                state_.set_balloon_text("Connection error", /*hold_ms=*/3000);
                 recover_after_error();
             } else {
                 ESP_LOGW(kTag, "server error (non-fatal): %s", ev.text.c_str());
@@ -1369,8 +1429,14 @@ private:
     std::uint32_t awake_until_ms_{0};
     // Reply audio is buffered, not played, until the transcript is accepted.
     bool hold_for_wake_{false};
+    // Set when a tap ends the session, so the greeting already in flight
+    // is dropped instead of played.
+    bool discard_reply_{false};
+    // True after a tap until that greeting's audio arrives. A response.done
+    // from the cancelled turn must not drop us out of Thinking first.
+    bool await_fresh_audio_{false};
 
-    static constexpr std::uint32_t kAwakeWindowMs = 60000;
+    static constexpr std::uint32_t kAwakeWindowMs = 120000;
     static constexpr std::uint32_t kWakeHoldMs = 4000;
 
     bool session_awake() const

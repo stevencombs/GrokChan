@@ -619,18 +619,18 @@ void draw_conversation()
     const char* status_text = "?";
     std::uint16_t status_color = dim;
     switch (st) {
-    case ConvStatus::Disabled: status_text = "禁用"; status_color = dim; break;
-    case ConvStatus::WaitingWifi: status_text = "等待 Wi-Fi"; status_color = warn; break;
-    case ConvStatus::Connecting: status_text = "连接中…"; status_color = warn; break;
-    case ConvStatus::Listening: status_text = "已连接（待命）"; status_color = ok; break;
-    case ConvStatus::Talking: status_text = "通话中"; status_color = ok; break;
-    case ConvStatus::Yielded: status_text = "播放语音中"; status_color = dim; break;
-    case ConvStatus::Reconnecting: status_text = "重新连接中…"; status_color = warn; break;
-    case ConvStatus::Error: status_text = "连接错误"; status_color = err; break;
+    case ConvStatus::Disabled: status_text = "Off"; status_color = dim; break;
+    case ConvStatus::WaitingWifi: status_text = "Waiting for Wi-Fi"; status_color = warn; break;
+    case ConvStatus::Connecting: status_text = "Connecting..."; status_color = warn; break;
+    case ConvStatus::Listening: status_text = "Ready"; status_color = ok; break;
+    case ConvStatus::Talking: status_text = "Talking"; status_color = ok; break;
+    case ConvStatus::Yielded: status_text = "Speaker busy"; status_color = dim; break;
+    case ConvStatus::Reconnecting: status_text = "Reconnecting..."; status_color = warn; break;
+    case ConvStatus::Error: status_text = "Connection error"; status_color = err; break;
     }
     const std::uint32_t reconnects = g_state->conv.reconnects.load(std::memory_order_relaxed);
     char rc[16];
-    std::snprintf(rc, sizeof(rc), "%u次", static_cast<unsigned>(reconnects));
+    std::snprintf(rc, sizeof(rc), "%u", static_cast<unsigned>(reconnects));
 
     int y = kContentY;
     const int dy = 26;
@@ -638,9 +638,9 @@ void draw_conversation()
                                 : g_provider == 2 ? "XiaoZhi"
                                 : g_provider == 3 ? "xAI Voice"
                                                   : "OpenAI Realtime";
-    draw_kv(y, "服务", provider_name, fg); y += dy;
-    draw_kv(y, "状态", status_text, status_color); y += dy;
-    draw_kv(y, "重连", rc, reconnects > 0 ? warn : fg); y += dy;
+    draw_kv(y, "Service", provider_name, fg); y += dy;
+    draw_kv(y, "Status", status_text, status_color); y += dy;
+    draw_kv(y, "Retries", rc, reconnects > 0 ? warn : fg); y += dy;
 }
 
 // --- LT (lightning talk) timekeeper page ----------------------------------
