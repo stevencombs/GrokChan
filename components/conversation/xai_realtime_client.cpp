@@ -191,8 +191,11 @@ void capture_rejected_upgrade(const std::string& key, const std::string& model, 
 
     const std::string path = std::string{kRealtimePath} + "?model=" + model;
     std::string req = "GET " + path + " HTTP/1.1\r\n";
+    // transport_ws writes "Host: <name>:<port>", not the bare name.
     req += "Host: ";
     req += host;
+    req += ":";
+    req += std::to_string(kRealtimePort);
     req += "\r\n";
     req += "User-Agent: ";
     req += kUserAgent;
