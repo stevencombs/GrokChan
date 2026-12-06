@@ -235,7 +235,7 @@ public:
     // --- Speaker output (settings sinks + demo_loop watcher) ---------------
     struct Speaker {
         // User-set speaker output volume (integer percent 0..200, 100 =
-        // factory default per board). Seeded from cfg.speaker_volume_pct at
+        // full loudness on CoreS3). Seeded from cfg.speaker_volume_pct at
         // boot; updated live by the BLE/HTTP/device UI sliders, which also
         // call M5.Speaker.setVolume() + save_speaker_volume() so the change
         // takes effect immediately and survives reboot.

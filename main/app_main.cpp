@@ -137,9 +137,8 @@ void record_and_playback(std::uint32_t seconds, const char* label)
 // memory"). Cheap to run; remove once the audio-tx refactor is settled.
 [[maybe_unused]] static void heap_monitor_task(void* /*arg*/)
 {
-    int tick = 0;
     for (;;) {
-        vTaskDelay(pdMS_TO_TICKS(10000));
+        vTaskDelay(pdMS_TO_TICKS(30000));
         const std::size_t int_free  = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
         const std::size_t int_big   = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
         const std::size_t dma_big   = heap_caps_get_largest_free_block(MALLOC_CAP_DMA);
@@ -155,12 +154,8 @@ void record_and_playback(std::uint32_t seconds, const char* label)
                  static_cast<unsigned>(int_free), static_cast<unsigned>(int_big), static_cast<unsigned>(int_min),
                  static_cast<unsigned>(dma_big),
                  static_cast<unsigned>(psram_free), static_cast<unsigned>(psram_big), static_cast<unsigned>(psram_min));
-        // Every 60 s: per-task stack high-water marks, so stack budgets can be
-        // right-sized from measurement (guessed reductions broke boot twice).
-        if (++tick % 6 == 0) {
-            stackchan::app::diag_stack_hwm();
-        }
-
+        // `min` above is the heap high-water. Stack headroom is the other one.
+        stackchan::app::diag_stack_hwm();
     }
 }
 
@@ -172,7 +167,22 @@ extern "C" void app_main()
     // (a task hogged the CPU). Note: opening the serial port with the repo's
     // monitor_log.py pulses DTR/RTS and shows up here as a USB/external reset,
     // so use `make monitor` (stays attached) to catch a *natural* crash reason.
-    ESP_LOGW(kTag, "reset reason: %d", static_cast<int>(esp_reset_reason()));
+    const esp_reset_reason_t reset = esp_reset_reason();
+    const char* reset_name = "unknown";
+    switch (reset) {
+    case ESP_RST_POWERON:   reset_name = "power-on"; break;
+    case ESP_RST_EXT:       reset_name = "external"; break;
+    case ESP_RST_SW:        reset_name = "software"; break;
+    case ESP_RST_PANIC:     reset_name = "panic"; break;
+    case ESP_RST_INT_WDT:   reset_name = "interrupt-watchdog"; break;
+    case ESP_RST_TASK_WDT:  reset_name = "task-watchdog"; break;
+    case ESP_RST_WDT:       reset_name = "other-watchdog"; break;
+    case ESP_RST_DEEPSLEEP: reset_name = "deep-sleep"; break;
+    case ESP_RST_BROWNOUT:  reset_name = "brownout"; break;
+    case ESP_RST_SDIO:      reset_name = "sdio"; break;
+    default: break;
+    }
+    ESP_LOGW(kTag, "reset reason: %s (%d)", reset_name, static_cast<int>(reset));
     // RTC breadcrumb from the previous run (no-op unless CONFIG_GROKCHAN_DIAG).
     stackchan::app::diag_boot_note();
 
@@ -350,6 +360,9 @@ extern "C" void app_main()
         // digital scale like the other weak downstream paths.
         profile.speaker_magnification = 8;
         profile.speaker_base_volume = 255;
+        // Line out is already at full digital scale. The CoreS3 voice
+        // makeup would clip a powered speaker sitting on that jack.
+        profile.playback_makeup = 1.0f;
         // Module Audio's I2S output overrides the SCS bus pads (G6 = WS,
         // G7 = MCLK; 1-signal-per-pad GPIO matrix), so the servo bus is
         // unusable while it is active — hard-gate everything servo-related
@@ -461,13 +474,14 @@ extern "C" void app_main()
     // jack directly at line level, so we need full digital gain on the
     // ESP side. Otherwise the user has to crank their downstream
     // powered-speaker / headphone amp uncomfortably high.
-    // Per-board factory volume (the "100%" reference for the user gain
-    // slider). StopWatch / Module Audio paths are weaker downstream so
-    // they ship at full digital scale; everything else starts at half.
+    // Per-board "100%" master byte. CoreS3 is 255 (full mixer). The saved
+    // percent is applied on top and written back to NVS when it changes,
+    // so a voice request for 100 survives reboot.
     const std::uint8_t spk_base_volume = profile.speaker_base_volume;
     stackchan::app::settings_sinks::set_speaker_base_volume(spk_base_volume);
+    stackchan::app::settings_sinks::set_playback_makeup(profile.playback_makeup);
     // Apply the user's gain (cfg already loaded above). 0..200 % → byte
-    // is clamped at 255 so boards already at 255 are unchanged at 100 %.
+    // is clamped at 255. CoreS3 at 100% is that clamp.
     stackchan::app::settings_sinks::apply_speaker_volume(cfg.speaker_volume_pct);
     if (cfg.startup_arpeggio_enabled) {
         for (float freq : {523.25f, 659.25f, 783.99f}) { // C5 – E5 – G5

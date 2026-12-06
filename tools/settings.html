@@ -522,7 +522,7 @@ const I18N = {
     'dsl.chrMissing': 'AvatarBytecode characteristic not connected',
     'dsl.sizeRange': 'Size out of range ({n} B, allowed 1..32768)',
     'vol.title': 'Speaker volume',
-    'vol.hint': 'Applies to all output: built-in speaker, Module Audio and Atomic Echo Base. Moving the slider <strong>takes effect immediately</strong> and is saved automatically (no restart needed). 100% is each board\'s factory default; 200% is a boost (the internal master volume is doubled, capped at 255).',
+    'vol.hint': 'Applies to all output: built-in speaker, Module Audio and Atomic Echo Base. Moving the slider <strong>takes effect immediately</strong> and is saved automatically (no restart needed). On the CoreS3 speaker, 100% is full loudness. Lower settings follow a loudness curve.',
     'vol.label': 'Volume',
     'vol.readFail': 'Failed to read the speaker volume: {msg}',
     'vol.writeFail': 'Failed to write the speaker volume: {msg}',
@@ -924,7 +924,7 @@ const I18N = {
     'dsl.chrMissing': 'AvatarBytecode characteristic not connected',
     'dsl.sizeRange': 'Size out of range ({n} B, allowed 1..32768)',
     'vol.title': 'Speaker volume',
-    'vol.hint': 'Applies to all output: built-in speaker, Module Audio and Atomic Echo Base. Moving the slider <strong>takes effect immediately</strong> and is saved automatically (no restart needed). 100% is each board\'s factory default; 200% is a boost (the internal master volume is doubled, capped at 255).',
+    'vol.hint': 'Applies to all output: built-in speaker, Module Audio and Atomic Echo Base. Moving the slider <strong>takes effect immediately</strong> and is saved automatically (no restart needed). On the CoreS3 speaker, 100% is full loudness. Lower settings follow a loudness curve.',
     'vol.label': 'Volume',
     'vol.readFail': 'Failed to read the speaker volume: {msg}',
     'vol.writeFail': 'Failed to write the speaker volume: {msg}',
@@ -1559,8 +1559,7 @@ function initLangSwitch() {
       <p class="hint" style="margin-bottom:0.5rem" data-i18n-html="vol.hint">
         Applies to all output: built-in speaker, Module Audio and Atomic Echo Base.
         Moving the slider <strong>takes effect immediately</strong> and is saved automatically (no restart needed).
-        100% is each board's factory default; 200% is a boost (the internal master volume
-        is doubled, capped at 255).
+        On the CoreS3 speaker, 100% is full loudness. Lower settings follow a loudness curve.
       </p>
       <label for="speaker-volume"><span data-i18n="vol.label">Volume</span> <span id="speaker-volume-value">100</span> %</label>
       <input type="range" id="speaker-volume" min="0" max="200" step="5" value="100" style="width:100%">
@@ -2130,7 +2129,7 @@ const CHR_LIP_SYNC_MODE = 'e3f0a02a-7b1c-4d2a-9e6f-2c5a8d4b1f00';
 // adaptive noise-floor tracking. Staged via Apply path (reboot required).
 const CHR_MIC_LIP_AGC = 'e3f0a02b-7b1c-4d2a-9e6f-2c5a8d4b1f00';
 // SpeakerVolume — encrypted R/W. 2-byte payload [pct LE u16] in 0..200
-// (100 = factory default per board). Live-applied (no reboot).
+// (100 = full loudness on CoreS3). Live-applied (no reboot) and saved.
 const CHR_SPEAKER_VOLUME = 'e3f0a02c-7b1c-4d2a-9e6f-2c5a8d4b1f00';
 // JttsSay — encrypted WRITE-only. UTF-8 kana bytes; the device spawns
 // a worker to synthesise + play through M5.Speaker. Test trigger only.

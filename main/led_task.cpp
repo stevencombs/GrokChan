@@ -22,10 +22,11 @@ namespace stackchan::app {
 namespace {
 
 constexpr const char* kTag = "led";
-// 10 Hz. Faster refresh crowded core 1 and dropped screen taps.
-// 50 Hz, so a 25 ms attack is visible. I2C is skipped when the colour
-// has not moved.
-constexpr TickType_t kPeriodTicks = pdMS_TO_TICKS(20);
+// 20 Hz on this task, not the speaker task. 50 Hz on core 1 held the
+// shared In_I2C mutex often enough to stall playback and to trip the
+// lgfx mutex assert (docs/known_issues.md §1). Unchanged colours and a
+// failed write are not treated as done, so the next tick retries.
+constexpr TickType_t kPeriodTicks = pdMS_TO_TICKS(50);
 
 inline std::uint8_t scale8(std::uint8_t c, std::uint8_t gain) noexcept {
     return static_cast<std::uint8_t>((static_cast<std::uint16_t>(c) * gain) / 255);
@@ -119,6 +120,7 @@ void led_task_entry(void* arg) {
         const auto fx = static_cast<groki_motion::DanceLed>(state.led.fx.load(std::memory_order_relaxed));
         const bool talking = state.conv.voice_state.load(std::memory_order_relaxed) ==
                              static_cast<std::uint8_t>(avatar::VoiceState::Speaking);
+        const bool mouth_sync = state.led.mouth_sync_enabled.load(std::memory_order_relaxed);
         const std::uint32_t now_ms = static_cast<std::uint32_t>(esp_timer_get_time() / 1000);
         const float mouth = state.face.mouth_open.load(std::memory_order_relaxed);
         const std::uint8_t speak_color = state.led.speak_color.load(std::memory_order_relaxed);
@@ -157,32 +159,35 @@ void led_task_entry(void* arg) {
             pr = scale8(255, gain);
             pg = scale8(40, gain);
             pb = scale8(180, gain);
-        } else if (talking && mouth > 0.02f) {
-            float m = mouth;
-            if (m > 1.0f) {
-                m = 1.0f;
+        } else if (mouth_sync && talking) {
+            // Same 12 pixels on both sides of the PY32 strip. A floor keeps
+            // the C64 colour above the WS2812 black level while the mouth moves.
+            const auto level = speech_led_gain(mouth);
+            if (level != 0) {
+                const auto& src = kC64SpeakPalette[speak_color % kC64SpeakPaletteCount];
+                pr = scale8(c64_led_channel(src.r), level);
+                pg = scale8(c64_led_channel(src.g), level);
+                pb = scale8(c64_led_channel(src.b), level);
             }
-            // Steps of 8 keep the I2C bus off a write that the eye will not see.
-            const auto level = static_cast<std::uint8_t>(static_cast<std::uint8_t>(m * 255.0f) & ~7u);
-            const auto& src = kC64SpeakPalette[speak_color % kC64SpeakPaletteCount];
-            pr = scale8(c64_led_channel(src.r), level);
-            pg = scale8(c64_led_channel(src.g), level);
-            pb = scale8(c64_led_channel(src.b), level);
         }
 
         static std::uint8_t last_r = 1;
         static std::uint8_t last_g = 1;
         static std::uint8_t last_b = 1;
-        if (pr != last_r || pg != last_g || pb != last_b) {
+        static bool last_show_ok = false;
+        if (!last_show_ok || pr != last_r || pg != last_g || pb != last_b) {
             paint(strip, 0, n, pr, pg, pb);
             DiagSpan refresh{DiagOwner::Led, DiagStage::LedRefreshEnter, DiagStage::LedRefreshExit, "led_refresh",
                              true};
             if (const auto shown = strip.show(); !shown) {
+                last_show_ok = false;
                 ESP_LOGW(kTag, "strip refresh failed");
+            } else {
+                last_show_ok = true;
+                last_r = pr;
+                last_g = pg;
+                last_b = pb;
             }
-            last_r = pr;
-            last_g = pg;
-            last_b = pb;
         }
         vTaskDelayUntil(&last_wake, kPeriodTicks);
     }
@@ -191,7 +196,9 @@ void led_task_entry(void* arg) {
 } // namespace
 
 void start_led_task(LedTaskArgs& args) {
-    xTaskCreatePinnedToCore(led_task_entry, "led", 4096, &args, 2, nullptr, 1);
+    // Core 0, below the conversation task. The speaker DMA task is on core 1;
+    // sharing that core at 50 Hz was preempting inside the I2C unlock.
+    xTaskCreatePinnedToCore(led_task_entry, "led", 4096, &args, 1, nullptr, 0);
 }
 
 } // namespace stackchan::app

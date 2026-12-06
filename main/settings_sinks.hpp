@@ -32,8 +32,13 @@ void say_kana(std::string_view kana_utf8);
 
 // Per-board factory speaker volume — the "100 %" reference the user gain
 // multiplies (see apply_speaker_volume). Set from boot before the first
-// apply_speaker_volume call.
+// apply_speaker_volume call. CoreS3 uses 255 so 100% is full master volume.
 void set_speaker_base_volume(std::uint8_t base);
+
+// Linear makeup applied to conversation playback copies (1 = unchanged).
+// The mouth envelope reads the source PCM, not this boosted copy.
+void set_playback_makeup(float gain) noexcept;
+float playback_makeup() noexcept;
 
 // jtts options used by the settings-page test-speak buttons (BLE chr 0x2d +
 // /api/jtts-say) and by /mcp/say when the text is kana and the xAI session

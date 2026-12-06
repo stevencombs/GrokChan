@@ -217,12 +217,13 @@ struct DeviceConfig {
     // mouth response; users can dial down on noisier boards.
     std::uint16_t mic_lip_input_gain_pct = 200;
     std::uint16_t mic_lip_output_gain_pct = 100;
-    // Speaker output gain (integer percent, 0..200, 100 = factory default
-    // per board). Live-applied without reboot via Speaker.setVolume(); the
-    // sink also persists. 0 = mute. The actual M5Unified setVolume byte
-    // is computed as min(255, board_base_volume * pct / 100) so existing
-    // boards that already ship at 255 (StopWatch / Module Audio) just see
-    // no change at 100% and clip at 255 above that.
+    // Speaker output gain (integer percent, 0..200). Live-applied without
+    // reboot via Speaker.setVolume(); the sink also persists, including
+    // across reboot. 0 = mute. The M5Unified byte is
+    // min(255, board_base * pct / 100). CoreS3's base is 255, so 100 is
+    // full master (the mixer then squares that byte). StopWatch and Module
+    // Audio were already at 255. Atom Echo stays at 128 because its
+    // magnification clips at full master.
     std::uint16_t speaker_volume_pct = 100;
     // Adaptive noise-floor AGC for the mic lip-sync envelope estimator.
     // When true (default), main/mic_lip_sync_task tracks the ambient

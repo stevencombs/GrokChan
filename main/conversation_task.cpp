@@ -41,6 +41,7 @@
 #include "conversation/xiaozhi_client.hpp"
 #include "led_runtime.hpp"
 #include "utf8.hpp"
+#include "speaker_gain.hpp"
 #include "voice_envelope.hpp"
 
 #include <jtts/jtts.hpp>
@@ -74,9 +75,10 @@ constexpr std::size_t kSegmentSamples = kConversationSegmentSamples;
 constexpr std::size_t kSegmentBuffers = kConversationSegmentBuffers;
 constexpr int kSpeakerChannel = 0;
 
-// Start playback once this much audio is buffered. Kept short so a tap
-// is heard quickly. Scaled to speaker_sample_rate_ at use.
-constexpr std::uint32_t kJitterBufferMs = 80;
+// Start on the first audio delta. A longer preroll held the reply after
+// the model had already begun speaking. One sample is enough to open
+// the speaker; later deltas fill the 2-deep play queue.
+constexpr std::uint32_t kJitterBufferMs = 0;
 
 // Mic / speaker I2S handoff settle time (matches the existing audio code).
 constexpr TickType_t kI2sSettle = pdMS_TO_TICKS(20);
@@ -258,6 +260,9 @@ public:
         }
         mic_chunk_samples_ = mic_sample_rate_ * 40 / 1000; // 40 ms per chunk
         jitter_buffer_samples_ = speaker_sample_rate_ * kJitterBufferMs / 1000u;
+        if (jitter_buffer_samples_ == 0) {
+            jitter_buffer_samples_ = 1;
+        }
     }
 
     void run() {
@@ -406,7 +411,7 @@ private:
         text +=
             " Always speak English. Never speak Chinese or Japanese. "
             "Speak the answer yourself. A tool call does not replace speaking. "
-            "You look up weather, news, and other facts with web search on this robot. "
+            "Use web search only when they ask for news, weather, or a fact you do not know. "
             "Stay quiet until the user says retro bot or taps your screen. "
             "Do not introduce yourself. Never say your name unless they ask who you are. "
             "A wake phrase or a screen tap is not a question. Wait for what they want, then answer. "
@@ -986,7 +991,12 @@ private:
 
         while (seg_pos_ < assistant_pcm_.size() && M5.Speaker.isPlaying(kSpeakerChannel) < kSegmentBuffers - 1) {
             const std::size_t n = std::min(kSegmentSamples, assistant_pcm_.size() - seg_pos_);
-            std::memcpy(seg_buf_[seg_next_], assistant_pcm_.data() + seg_pos_, n * sizeof(std::int16_t));
+            // Boost the speaker copy only. update_mouth() below reads
+            // assistant_pcm_ (the source), so a louder volume does not pin
+            // the mouth or the ear LEDs. Makeup is 1 on boards that are
+            // already at the clip.
+            apply_playback_makeup(seg_buf_[seg_next_], assistant_pcm_.data() + seg_pos_, n,
+                                  settings_sinks::playback_makeup());
             M5.Speaker.playRaw(seg_buf_[seg_next_], n, speaker_sample_rate_, /*stereo=*/false,
                                /*repeat=*/1, kSpeakerChannel, /*stop_current_sound=*/false);
             seg_pos_ += n;
@@ -1126,6 +1136,8 @@ private:
         }
         constexpr std::uint32_t kWindowMs = 20;
         const std::size_t window = speaker_sample_rate_ * kWindowMs / 1000u;
+        // Source PCM, not the soft-limited playback copy. A louder master
+        // volume and the CoreS3 makeup gain must not pin the mouth.
         float raw = 0.0f;
         if (window > 0 && heard >= window && heard <= assistant_pcm_.size()) {
             raw = rms_amplitude(assistant_pcm_.data() + (heard - window), window);
@@ -1286,8 +1298,12 @@ private:
                     ESP_LOGI(kTag, "wake phrase heard%s", wake_only ? " (no question)" : "");
                     wake_fragment_.clear();
                     wake_fragment_ms_ = 0;
+                    // A partial transcript and the final one both contain the
+                    // wake phrase. Beep only on the edge into awake, or the
+                    // robot chirps twice for one "retro bot".
+                    const bool newly_awake = !session_awake();
                     mark_awake();
-                    const bool mic_stopped = play_wake_beep();
+                    const bool mic_stopped = newly_awake && play_wake_beep();
                     if (wake_only) {
                         // The model answers the bare wake with a hello. Drop
                         // that audio. The beep is the acknowledgement.

@@ -48,3 +48,8 @@ add_executable(avatar_test_voice_envelope test_voice_envelope.cpp)
 target_include_directories(avatar_test_voice_envelope PRIVATE ${REPO_ROOT}/main)
 target_compile_options(avatar_test_voice_envelope PRIVATE -Wall -Wextra)
 add_test(NAME voice_envelope COMMAND avatar_test_voice_envelope)
+
+add_executable(avatar_test_speaker_gain test_speaker_gain.cpp)
+target_include_directories(avatar_test_speaker_gain PRIVATE ${REPO_ROOT}/main)
+target_compile_options(avatar_test_speaker_gain PRIVATE -Wall -Wextra)
+add_test(NAME speaker_gain COMMAND avatar_test_speaker_gain)

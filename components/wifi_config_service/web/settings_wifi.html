@@ -3,356 +3,204 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#464646">
 <title>Stack-chan Settings (Wi-Fi)</title>
 <style>
-  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-  body {
-    font-family: system-ui, -apple-system, sans-serif;
-    background: #f5f5f5;
-    color: #222;
-    min-height: 100vh;
-    display: flex;
-    align-items: flex-start;
-    justify-content: center;
-    padding: 2rem 1rem;
-  }
-  .card {
-    background: white;
-    border-radius: 12px;
-    box-shadow: 0 2px 12px rgba(0,0,0,0.12);
-    padding: 2rem;
-    width: 100%;
-    max-width: 480px;
-  }
-  h1 { font-size: 1.4rem; margin-bottom: 0.3rem; }
-  .subtitle { color: #666; font-size: 0.9rem; margin-bottom: 1.5rem; }
-  .status-bar {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.6rem 1rem;
-    border-radius: 8px;
-    background: #f0f0f0;
-    margin-bottom: 1.5rem;
-    font-size: 0.9rem;
-  }
-  .dot {
-    width: 10px; height: 10px;
-    border-radius: 50%;
-    background: #bbb;
-    flex-shrink: 0;
-    transition: background 0.3s;
-  }
-  .dot.http-connected { background: #4caf50; }
-  .dot.wifi-connected { background: #2196f3; }
-  .dot.http-error     { background: #e53935; }
-  .flags {
-    margin-left: auto;
-    display: flex;
-    gap: 0.3rem;
-  }
-  .flag {
-    font-size: 0.7rem;
-    padding: 2px 6px;
-    border-radius: 4px;
-    background: #e0e0e0;
-    color: #555;
-  }
-  .flag.set { background: #c8e6c9; color: #2e7d32; }
-  label {
-    display: block;
-    font-size: 0.85rem;
-    font-weight: 600;
-    margin-bottom: 0.3rem;
-    margin-top: 1rem;
-  }
-  input[type=text], input[type=password], select#provider {
-    width: 100%;
-    padding: 0.5rem 0.75rem;
-    border: 1px solid #ccc;
-    border-radius: 6px;
-    font-size: 0.95rem;
-    outline: none;
-    transition: border-color 0.2s;
-    background: white;
-  }
-  input:focus, select#provider:focus { border-color: #2196f3; }
-  .hint { font-size: 0.78rem; color: #888; margin-top: 0.2rem; }
-  .toggle-label {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    font-size: 0.9rem;
-    font-weight: 500;
-    margin-top: 1rem;
-    cursor: pointer;
-    user-select: none;
-  }
-  .toggle-label input[type=checkbox] {
-    width: 1.1rem;
-    height: 1.1rem;
-    accent-color: #1976d2;
-    cursor: pointer;
-  }
-  /* Inputs / selects / textareas inside any tab panel get full-width styling.
-     Originally scoped to `.jtts-section` (when these were `<details>`); the
-     5-tab refactor dropped the class wrapper so the selector now targets
-     `.tab-panel` directly. */
-  .tab-panel select,
-  .tab-panel input[type=number],
-  .tab-panel textarea {
-    width: 100%;
-    padding: 0.4rem 0.6rem;
-    border: 1px solid #ccc;
-    border-radius: 6px;
-    font-size: 0.9rem;
-    outline: none;
-    background: white;
-    transition: border-color 0.2s;
-  }
-  .tab-panel textarea {
-    font-family: ui-monospace, SFMono-Regular, monospace;
-    resize: vertical;
-    line-height: 1.5;
-  }
-  .grid2 {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 0.5rem 1rem;
-    margin-top: 0.25rem;
-  }
-  .grid2 > div label { margin-top: 0.5rem; }
-  .ota-row {
-    display: flex;
-    gap: 0.6rem;
-    align-items: center;
-    margin: 0.4rem 0 0.6rem;
-  }
-  .ota-row input[type=file] { flex: 1; font-size: 0.85rem; }
-  #btn-ota {
-    background: #d84315; color: white;
-    padding: 0.45rem 0.9rem;
-    font-size: 0.9rem;
-    border: none;
-    border-radius: 6px;
-    cursor: pointer;
-    font-weight: 600;
-  }
-  #btn-ota:disabled { opacity: 0.4; cursor: not-allowed; }
-  .ota-bar {
-    width: 100%;
-    height: 8px;
-    background: #e0e0e0;
-    border-radius: 4px;
-    overflow: hidden;
-    margin-top: 0.25rem;
-  }
-  .ota-bar-fill {
-    height: 100%;
-    width: 0;
-    background: linear-gradient(90deg, #ff9800, #d84315);
-    transition: width 0.1s linear;
-  }
-  .ota-stats {
-    font-size: 0.78rem;
-    color: #666;
-    font-family: ui-monospace, SFMono-Regular, monospace;
-    margin-top: 0.3rem;
-  }
-  /* Avatar DSL editor. Shares the .ota-bar pattern so the look matches. */
-  #dsl-src {
-    width: 100%;
-    box-sizing: border-box;
-    min-height: 380px;
-    font-family: ui-monospace, SFMono-Regular, monospace;
-    font-size: 0.78rem;
-    line-height: 1.45;
-    tab-size: 2;
-    white-space: pre;
-    padding: 0.45rem;
-    border: 1px solid #ccc;
-    border-radius: 4px;
-    resize: vertical;
-  }
-  #dsl-msg {
-    font-size: 0.78rem;
-    color: #666;
-    font-family: ui-monospace, SFMono-Regular, monospace;
-    min-height: 1.1em;
-    margin: 0.4rem 0;
-    white-space: pre-wrap;
-    word-break: break-word;
-  }
-  #dsl-msg.ok { color: #2e7d32; }
-  #dsl-msg.err { color: #c62828; }
-  .dsl-btnrow {
-    display: flex;
-    gap: 0.4rem;
-    flex-wrap: wrap;
-    margin-top: 0.4rem;
-  }
-  .dsl-btnrow button, .dsl-btnrow label.filebtn {
-    flex: 1 1 auto;
-    padding: 0.45rem 0.9rem;
-    font-size: 0.85rem;
-    border: none;
-    border-radius: 6px;
-    cursor: pointer;
-    text-align: center;
-  }
-  .dsl-btnrow button.primary { background: #1565c0; color: white; font-weight: 600; }
-  .dsl-btnrow button.secondary { background: #e0e0e0; color: #333; }
-  .dsl-btnrow button.danger { background: #b71c1c; color: white; }
-  .dsl-btnrow button:disabled { opacity: 0.4; cursor: not-allowed; }
-  .dsl-btnrow label.filebtn { background: #e0e0e0; color: #333; }
-  .actions { margin-top: 1.5rem; display: flex; gap: 0.75rem; flex-wrap: wrap; }
-  button {
-    padding: 0.55rem 1.2rem;
-    border: none;
-    border-radius: 6px;
-    font-size: 0.95rem;
-    cursor: pointer;
-    font-weight: 600;
-    transition: opacity 0.2s, background 0.2s;
-  }
-  button:disabled { opacity: 0.45; cursor: not-allowed; }
-  #btn-refresh { background: #1976d2; color: white; }
-  #btn-apply   { background: #388e3c; color: white; }
-  .log {
-    margin-top: 1.5rem;
-    background: #1e1e1e;
-    color: #d4d4d4;
-    border-radius: 8px;
-    padding: 0.75rem 1rem;
-    font-family: monospace;
-    font-size: 0.8rem;
-    max-height: 180px;
-    overflow-y: auto;
-  }
-  .log .entry { line-height: 1.5; }
-  .log .ts { color: #888; margin-right: 0.4rem; }
-  .log .ok  { color: #89d185; }
-  .log .err { color: #f48771; }
-  .log .info{ color: #9cdcfe; }
-  .compat-note {
-    margin-top: 1.25rem;
-    font-size: 0.78rem;
-    color: #999;
-    border-top: 1px solid #eee;
-    padding-top: 0.75rem;
-  }
-  /* Tab bar + tab-panel system. Mirrors tools/settings.html so the BLE and
-     Wi-Fi pages share the same navigation layout — see plan-md-lucky-dongarra.md.
-     Existing section IDs (#jtts-section, #servo-section, #avatar-dsl-section,
-     #ota-section, #lt-section, mcp-token etc.) are preserved so all JS event
-     wiring / form refresh / OTA upload keeps working with no rename. */
-  .tabs {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.25rem;
-    margin: 0.5rem 0 0;
-    border-bottom: 2px solid #ddd;
-  }
-  .tabs button {
-    flex: 1 1 auto;
-    background: transparent;
-    border: 1px solid transparent;
-    border-bottom: none;
-    padding: 0.5rem 0.7rem;
-    border-radius: 6px 6px 0 0;
-    cursor: pointer;
-    color: #555;
-    font-size: 0.9rem;
-    font-weight: 500;
-    transition: background 0.15s, color 0.15s;
-  }
-  .tabs button:hover { background: #f0f0f0; color: #222; }
-  .tabs button.active {
-    background: white;
-    border-color: #ddd;
-    color: #111;
-    font-weight: 600;
-    position: relative;
-    top: 2px;
-  }
-  .tab-panel { display: none; padding-top: 1rem; }
-  .tab-panel.active { display: block; }
-  .section-title {
-    font-size: 0.95rem;
-    font-weight: 600;
-    color: #333;
-    margin: 1.2rem 0 0.5rem;
-    padding-bottom: 0.25rem;
-    border-bottom: 1px solid #eee;
-  }
-  .section-title:first-child { margin-top: 0.25rem; }
-  .page-header {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem 1rem;
-    margin-bottom: 0.6rem;
-  }
-  .page-header .actions { margin: 0; }
-  #header-info {
-    font-size: 0.82rem;
-    color: #555;
-    flex: 1 1 auto;
-    min-width: 0;
-  }
-  #header-info .key { color: #888; margin-right: 0.3rem; }
-  #header-info .val {
-    font-family: ui-monospace, SFMono-Regular, monospace;
-    color: #222;
-  }
-  .instructions {
-    margin: 0.25rem 0 0.5rem;
-    padding: 0.5rem 0.75rem;
-    background: #f7f8fa;
-    border-left: 3px solid #2196f3;
-    border-radius: 4px;
-    font-size: 0.78rem;
-    color: #555;
-  }
-  .device-info {
-    margin-bottom: 1.5rem;
-    padding: 0.6rem 0.9rem;
-    background: #fafafa;
-    border: 1px solid #eee;
-    border-radius: 8px;
-    font-size: 0.8rem;
-    color: #555;
-  }
-  .device-info .row {
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    gap: 1rem;
-    line-height: 1.6;
-  }
-  .device-info .key { color: #888; flex-shrink: 0; }
-  .device-info .val {
-    font-family: ui-monospace, SFMono-Regular, monospace;
-    color: #222;
-    text-align: right;
-    word-break: break-all;
-  }
+:root{
+  --rc-charcoal:#464646;
+  --rc-slate:#636054;
+  --rc-ink:#333333;
+  --rc-beige:#D9CDAD;
+  --rc-cream:#F5ECDD;
+  --rc-red:#B51E18;
+  --rc-ad-fill:#FFF6E8;
+  --st-red:#ED230D;
+  --st-orange:#FF9400;
+  --st-yellow:#F8E131;
+  --st-green:#60D838;
+  --st-blue:#00A5FF;
+  --font-sans:Inter,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;
+  --font-mono:ui-monospace,"SFMono-Regular","Segoe UI Mono",Menlo,Consolas,monospace;
+  --font-accent:"Press Start 2P",system-ui,sans-serif;
+  --font-retro:VT323,ui-monospace,monospace;
+}
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0}
+body{
+  font-family:var(--font-sans);
+  background:var(--rc-cream);
+  color:var(--rc-ink);
+  line-height:1.55;
+  min-height:100vh;
+  display:flex;
+  flex-direction:column;
+}
+a{color:var(--rc-red);text-decoration:underline;text-underline-offset:3px}
+a:hover,a:focus-visible{text-decoration-thickness:2px}
+:focus{outline:0}
+:focus-visible{outline:3px solid var(--st-blue);outline-offset:2px}
+.site-header{background:var(--rc-charcoal);color:#fff}
+.site-header .wrap,.site-footer .wrap{
+  display:flex;align-items:center;gap:12px;
+  max-width:480px;margin:0 auto;padding:0 16px;
+}
+.site-header .wrap{height:64px}
+.site-header img{
+  width:42px;height:42px;border-radius:50%;border:3px solid #fff;
+  flex:none;background:var(--rc-slate);display:block;
+}
+.brand{font-weight:800;font-size:22px;letter-spacing:-.5px;line-height:1.15;color:#fff}
+.brand small{display:block;font-weight:500;font-size:11px;color:#d6d6d6;letter-spacing:0}
+.stripes{display:grid;grid-template-rows:repeat(5,6px);width:100%}
+.stripes i:nth-child(1){background:var(--st-red)}
+.stripes i:nth-child(2){background:var(--st-orange)}
+.stripes i:nth-child(3){background:var(--st-yellow)}
+.stripes i:nth-child(4){background:var(--st-green)}
+.stripes i:nth-child(5){background:var(--st-blue)}
+.card{
+  width:100%;max-width:480px;margin:16px auto;padding:16px;
+  background:var(--rc-beige);
+  border:2px solid var(--rc-ink);
+  box-shadow:3px 3px 0 var(--rc-charcoal);
+}
+h1{font-size:1.35rem;font-weight:800;letter-spacing:-.4px;margin:0 0 .3rem}
+.subtitle,.hint,.compat-note{margin:0 0 1rem;color:var(--rc-ink)}
+.hint,.compat-note{font-size:.78rem}
+.status-bar,.device-info,.instructions,#ap-banner{
+  border:2px solid var(--rc-ink);background:var(--rc-cream);
+}
+.status-bar{
+  display:flex;align-items:center;gap:.5rem;
+  padding:.5rem 1rem;margin-bottom:1rem;min-height:44px;
+}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--rc-slate);flex:none}
+.dot.http-connected{background:var(--st-green)}
+.dot.wifi-connected{background:var(--st-blue)}
+.dot.http-error{background:var(--rc-red)}
+.flags{margin-left:auto;display:flex;gap:.3rem;align-items:center}
+.flag{font-size:.7rem;padding:2px 6px;background:var(--rc-beige);border:1px solid var(--rc-ink)}
+.flag.set{background:var(--st-green);color:var(--rc-ink)}
+label{display:block;font-size:.85rem;font-weight:600;margin:1rem 0 .3rem}
+input[type=text],input[type=password],input[type=number],select,textarea{
+  width:100%;padding:.5rem .75rem;border:2px solid var(--rc-ink);
+  font:inherit;font-size:.95rem;background:#fff;color:var(--rc-ink);
+}
+textarea{font-family:var(--font-mono);resize:vertical;line-height:1.5}
+button,.btn,label.filebtn{
+  display:inline-flex;align-items:center;justify-content:center;
+  padding:11px 18px;min-height:44px;border:2px solid var(--rc-ink);
+  font-family:var(--font-sans);font-size:15px;font-weight:700;line-height:1.2;
+  cursor:pointer;background:var(--rc-cream);color:var(--rc-ink);text-decoration:none;
+}
+button.primary,.btn.primary,#btn-apply{background:var(--st-yellow);color:#222}
+button.danger,.btn.red,#btn-ota{background:var(--rc-red);color:#fff}
+button:disabled{opacity:.45;cursor:not-allowed}
+.tabs{display:flex;flex-wrap:wrap;margin:.5rem 0 0;border-bottom:2px solid var(--rc-ink)}
+.tabs button{
+  flex:1 1 auto;min-height:44px;background:transparent;
+  border:0;border-bottom:3px solid transparent;padding:8px 10px;font-weight:600;
+}
+.tabs button:hover{background:var(--rc-cream)}
+.tabs button.active{border-bottom-color:var(--st-yellow);background:var(--rc-cream)}
+.tab-panel{display:none;padding-top:1rem}
+.tab-panel.active{display:block}
+.section-title{
+  font-size:.95rem;font-weight:700;margin:1.2rem 0 .5rem;
+  padding-bottom:.25rem;border-bottom:1px solid var(--rc-ink);
+}
+.page-header,.actions{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem .75rem}
+.page-header{margin-bottom:.6rem}
+.instructions{padding:.5rem .75rem;border-left:3px solid var(--st-blue);margin:.25rem 0 .5rem;font-size:.78rem}
+#ap-banner{background:var(--rc-ad-fill);padding:.6rem .8rem;margin:0 0 .75rem;font-size:.9rem}
+.device-info{padding:.6rem .9rem;margin-bottom:1.5rem;font-size:.8rem}
+.device-info .row{display:flex;justify-content:space-between;align-items:baseline;gap:1rem;min-height:1.6em}
+.device-info .val,#header-info .val{font-family:var(--font-mono)}
+#dsl-msg.ok{color:var(--rc-ink)}
+#dsl-msg.err{color:var(--rc-red)}
+.log{
+  margin-top:1.5rem;background:var(--rc-charcoal);color:#e6e6e6;
+  padding:.75rem 1rem;font-family:var(--font-mono);font-size:.8rem;
+  max-height:180px;overflow:auto;border:2px solid var(--rc-ink);
+}
+.log .ok{color:var(--st-green)}
+.log .err{color:#fff}
+.ota-bar{width:100%;height:8px;background:var(--rc-cream);border:1px solid var(--rc-ink);overflow:hidden}
+.ota-bar-fill{height:100%;background:var(--st-orange)}
+.toggle-label{display:flex;align-items:center;gap:.5rem;font-weight:500;margin-top:1rem}
+input[type=checkbox]{accent-color:var(--rc-red)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:.5rem 1rem}
+.site-footer{background:var(--rc-charcoal);color:#e6e6e6;margin-top:auto;width:100%}
+.site-footer .wrap{padding:16px;font-size:13px;min-height:52px}
+.site-footer a{color:var(--rc-cream)}
+
+/* Layout the firmware page needs and the theme file does not set.
+   Colors stay on the retroCombs tokens. No webfonts. */
+.card{border-radius:0}
+h1{line-height:1.2}
+.page-header .status-bar{flex:1 1 16rem;margin:0}
+.page-header .actions{margin:0}
+.status-bar{flex-wrap:wrap}
+.flags{flex-wrap:wrap}
+#header-info{font-size:.82rem;flex:1 1 auto;min-width:0}
+#header-info .key{margin-right:.3rem}
+#header-info .val{font-family:var(--font-mono)}
+.hint{margin-top:.2rem}
+.grid2>div label{margin-top:.5rem}
+h3{margin:.5rem 0 .25rem;font-size:.95rem;font-weight:700}
+.notice{background:var(--rc-ad-fill);color:var(--rc-ink);border:2px solid var(--rc-ink);padding:.6rem .8rem;margin:.5rem 0;font-size:.9rem;line-height:1.4}
+#ap-banner{color:var(--rc-ink);line-height:1.4}
+.ota-row,.dsl-btnrow,.btn-row{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin:.4rem 0 .6rem}
+.ota-row>button,.dsl-btnrow>button,.dsl-btnrow>label.filebtn,.btn-row>button{flex:1 1 auto}
+.ota-row>input,.ota-row>select{flex:1 1 8rem;min-width:0}
+#dsl-src{min-height:220px;font-size:.78rem;line-height:1.45;tab-size:2;white-space:pre}
+#dsl-msg{font-size:.78rem;font-family:var(--font-mono);min-height:1.1em;margin:.4rem 0;white-space:pre-wrap;word-break:break-word;color:var(--rc-ink)}
+#dsl-preset{flex:1 1 auto;min-height:44px;cursor:pointer}
+.ota-stats{font-size:.78rem;font-family:var(--font-mono);margin-top:.3rem;color:var(--rc-ink)}
+#rtp-audio-cmd{display:block;font-family:var(--font-mono);font-size:.72rem;word-break:break-all;white-space:pre-wrap;user-select:all;background:#fff;color:var(--rc-ink);border:2px solid var(--rc-ink);padding:.4rem}
+#camera-canvas{width:100%;max-width:100%;background:var(--rc-charcoal);border:2px solid var(--rc-ink);margin-top:.5rem;display:block}
+#sv-range-area{margin-top:.8rem;padding-top:.6rem;border-top:2px solid var(--rc-ink)}
+summary{cursor:pointer;font-weight:700}
+details{margin:.5rem 0}
+code{font-family:var(--font-mono)}
+input[type=text],input[type=password],input[type=number],select{min-height:44px}
+input[type=range]{width:100%;accent-color:var(--rc-red);min-height:44px}
+input[type=file]{max-width:100%;font-size:.85rem}
+.log .entry{line-height:1.5}
+.log .ts{color:#d6d6d6;margin-right:.4rem}
+.log .info{color:#e6e6e6}
+.compat-note{border-top:2px solid var(--rc-ink);padding-top:.75rem;margin-top:1.25rem}
+.reboot-badge{display:inline-block;margin:.15em 0 0 .1em;padding:.05em .45em;font-size:.72em;vertical-align:middle;border:1px solid var(--rc-ink)}
+.reboot-badge.need{background:var(--rc-cream);color:var(--rc-red)}
+.reboot-badge.now{background:var(--st-green);color:var(--rc-ink)}
+.card [style*="display:flex"],.card [style*="display: flex"]{flex-wrap:wrap}
+@media (max-width:420px){
+  .card{margin:12px 8px;padding:12px}
+  .grid2{grid-template-columns:1fr}
+  .site-header .wrap{height:auto;min-height:64px;padding-top:8px;padding-bottom:8px}
+  .brand{font-size:18px}
+  .tabs button{flex:1 1 30%;font-size:.85rem;padding:8px 6px}
+  #dsl-src{min-height:180px}
+}
+@media (min-width:720px){
+  .site-header .wrap{height:84px;max-width:640px}
+  .site-header img{width:56px;height:56px}
+  .card,.site-footer .wrap{max-width:640px}
+}
 </style>
 </head>
 <body>
+<header class="site-header">
+  <div class="wrap">
+    <img src="data:image/png;base64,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" width="42" height="42" alt="retroCombs">
+    <div class="brand">retroCombs<small>Retro computing with a touch of modern</small></div>
+  </div>
+</header>
+<div class="stripes" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
 <div class="card">
   <h1>🤖 Stack-chan Settings (Wi-Fi)</h1>
   <p class="subtitle">Set Wi-Fi and API keys over HTTP</p>
 
-  <div id="ap-banner" hidden style="
-       background:#fff3cd;
-       border:1px solid #f0c674;
-       color:#664d03;
-       padding:0.6rem 0.8rem;
-       margin:0 0 0.75rem 0;
-       border-radius:6px;
-       font-size:0.9rem;
-       line-height:1.4;">
+  <div id="ap-banner" hidden>
     <strong>⚠ SoftAP provisioning mode</strong> — Wi-Fi <strong>STA is not connected</strong>.
     This page is served by the device's own AP at <code>http://192.168.4.1/</code>,
     and the <em>password is temporarily disabled</em> (the AP was turned on with the
@@ -471,9 +319,7 @@
       <div id="dsl-msg">DSL compiler not started</div>
       <div class="dsl-btnrow">
         <button type="button" class="primary" id="btn-dsl-send">Compile and send</button>
-        <select id="dsl-preset" class="secondary" title="Choosing a preset loads its source and sends it to the robot"
-                style="flex:1 1 auto;padding:.45rem;font-size:.85rem;background:#e0e0e0;
-                       color:#333;border:1px solid #bbb;border-radius:6px;cursor:pointer">
+        <select id="dsl-preset" class="secondary" title="Choosing a preset loads its source and sends it to the robot">
         </select>
         <button type="button" class="danger" id="btn-dsl-reset">Reset robot to default</button>
       </div>
@@ -493,7 +339,7 @@
       <p class="hint" style="margin-bottom:0.5rem">
         Applies to every output: built-in speaker, Module Audio, and Atomic Echo Base.
         Moving the slider <strong>takes effect immediately</strong> and is saved automatically (no restart).
-        100% is that board's factory default. 200% boosts it.
+        On the CoreS3 speaker, 100% is full loudness. Lower settings follow a loudness curve.
       </p>
       <label for="speaker-volume">Volume <span id="speaker-volume-value">100</span> %</label>
       <input type="range" id="speaker-volume" min="0" max="200" step="5" value="100" style="width:100%">
@@ -533,7 +379,7 @@
       </label>
       <p class="hint">Receives RTP audio over Wi-Fi (L16/μ-law = udp/6970, AAC = udp/6972). Turned off automatically while conversation is on</p>
       <p class="hint" style="margin-top:0.3rem">ffmpeg examples. Browsers cannot send UDP, so these are here to copy:</p>
-      <code id="rtp-audio-cmd" style="display:block;font-size:0.72rem;word-break:break-all;white-space:pre-wrap;user-select:all;background:#f4f4f4;padding:0.4rem;border-radius:4px"></code>
+      <code id="rtp-audio-cmd"></code>
     </div>
 
     <div id="jtts-section">
@@ -609,7 +455,7 @@
         <button type="button" id="btn-hmm-voice-fetch">Download and install</button>
       </div>
       <p class="hint" id="hmm-voice-fetch-status" style="margin:0.35rem 0 0" hidden></p>
-      <p class="hint" id="hmm-voice-attribution" style="margin:0.35rem 0 0;font-size:0.8rem;color:#777"></p>
+      <p class="hint" id="hmm-voice-attribution" style="margin:0.35rem 0 0;font-size:0.8rem"></p>
       <p class="hint" style="margin:0.35rem 0 0;font-size:0.8rem">
         Attribution for the speech engine (hts_engine, Modified BSD) and the published voices:
         <a href="https://sefuzhou770801-hub.github.io/groki-bot/licenses.html" target="_blank" rel="noopener">Licenses / attribution</a>
@@ -766,13 +612,11 @@
 
       <label for="system-prompt">System prompt (conversation personality)</label>
       <textarea id="system-prompt" rows="6" maxlength="2048"
-                style="width:100%;box-sizing:border-box;font-size:0.8rem;padding:0.4rem;border:1px solid #ccc;border-radius:4px;white-space:pre-wrap"
                 placeholder="Leave blank to use the built-in default prompt"></textarea>
       <p class="hint">Instructions used for OpenAI and Gemini conversations. XiaoZhi ignores this and uses the personality on the server. Takes effect after you save and restart.</p>
 
       <label for="conv-headers">Extra HTTP headers (conversation API)</label>
       <textarea id="conv-headers" rows="3" maxlength="1024"
-                style="width:100%;box-sizing:border-box;font-size:0.8rem;padding:0.4rem;border:1px solid #ccc;border-radius:4px;white-space:pre-wrap;font-family:monospace"
                 placeholder="CF-Access-Client-Id: xxxxx.access&#10;CF-Access-Client-Secret: yyyyy"></textarea>
       <p class="hint">Extra headers added to the conversation API WebSocket. One per line, "Header-Name: value". Used for things like a Cloudflare Access service token. Shared by every provider. Takes effect after you save and restart.</p>
 
@@ -848,9 +692,7 @@
         <button id="btn-camera-save" type="button" disabled>Save PNG</button>
         <button id="btn-camera-save-raw" type="button" disabled>Save RAW (.pgm)</button>
       </div>
-      <canvas id="camera-canvas" width="320" height="240"
-              style="width:100%; max-width:640px; background:#222; border-radius:6px;
-                     margin-top:0.5rem; display:block"></canvas>
+      <canvas id="camera-canvas" width="320" height="240"></canvas>
       <p class="hint" id="camera-msg" style="margin-top:0.25rem"></p>
       <details style="margin-top:0.5rem">
         <summary class="hint">Sensor registers (color tuning)</summary>
@@ -887,7 +729,7 @@
         <div><label for="sv-pitch-max">Pitch max (°)</label>
           <input type="number" id="sv-pitch-max" min="-90" max="90" step="1" placeholder="25"></div>
       </div>
-      <div id="sv-range-area" style="margin-top:0.8rem;padding-top:0.6rem;border-top:1px dashed #555">
+      <div id="sv-range-area">
         <p class="hint" style="margin-bottom:0.5rem">
           Range setting mode turns the servo torque off so you can move the head by hand and capture positions.
           In order: at the center tap Capture Yaw origin, at the left end Capture Yaw min, at the right end Capture Yaw max.
@@ -930,14 +772,14 @@
         Choose a local <code>firmware.bin</code> and click Write. The new firmware is
         written to the other partition and the device restarts. Over Wi-Fi this is much faster than Bluetooth.
       </p>
-      <details style="margin:0.5rem 0; font-size:0.85rem; color:#444">
-        <summary style="cursor:pointer; color:#06c">How to flash the latest release from a local file (works on iPhone and in AP mode)</summary>
+      <details style="margin:0.5rem 0; font-size:0.85rem">
+        <summary>How to flash the latest release from a local file (works on iPhone and in AP mode)</summary>
         <ol style="margin:0.5rem 0 0.5rem 1.2rem; padding:0">
           <li>In Safari, open
             <a href="https://sefuzhou770801-hub.github.io/groki-bot/" target="_blank" rel="noopener">
               sefuzhou770801-hub.github.io/groki-bot
             </a>.<br>
-            <span style="color:#888">(Even if the AP has no internet, iOS falls back to cellular.
+            <span>(Even if the AP has no internet, iOS falls back to cellular.
             If that fails, turn Wi-Fi off once and try again.)</span>
           </li>
           <li>Download <code>firmware-vX.Y.Z-&lt;board&gt;.zip</code> for your board</li>
@@ -952,10 +794,7 @@
           bootloader + partition table + app image for the first USB flash, and it cannot be used for OTA.
         </p>
       </details>
-      <p id="ota-android-cpl-note" hidden
-         style="margin:0.5rem 0; font-size:0.85rem; color:#664d03;
-                background:#fff3cd; border:1px solid #ffe69c;
-                padding:0.5rem 0.7rem; border-radius:6px; line-height:1.4">
+<p id="ota-android-cpl-note" class="notice" hidden>
         ⚠ <strong>If Choose file does nothing on Android</strong>:
         <ol style="margin:0.4rem 0 0 0; padding-left:1.2rem">
           <li>File picking does not work in the "Sign in to network" mini-browser
@@ -998,10 +837,7 @@
         (a future tag or a special build). The board (cores3 / atoms3r / atoms3 / stopwatch)
         is chosen on the device. Progress shows in the status bar below.
       </p>
-      <p id="ota-release-ap-note" hidden
-         style="margin:0.5rem 0 0 0; font-size:0.85rem; color:#664d03;
-                background:#fff3cd; border:1px solid #ffe69c;
-                padding:0.5rem 0.7rem; border-radius:6px; line-height:1.4">
+<p id="ota-release-ap-note" class="notice" hidden>
         ⚠ Release fetch is unavailable in AP mode while STA is down. Use
         local file upload above.
       </p>
@@ -1020,6 +856,11 @@
     so on a network you do not trust, use the Bluetooth settings tool instead.
   </p>
 </div>
+
+<footer class="site-footer">
+  <div class="stripes" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+  <div class="wrap">GrokChan · retroCombs</div>
+</footer>
 
 <!-- DSL compiler bundle (lexer/parser/emitter/compile/opcodes from
      tools/avatar_dsl/), concatenated into an IIFE that hangs the public API
@@ -2083,11 +1924,8 @@ async function stampRebootBadges() {
         anchor.nextElementSibling.classList.contains('reboot-badge')) continue;
     const need = reboot.has(rid);
     const b = document.createElement('span');
-    b.className = 'reboot-badge';
+    b.className = need ? 'reboot-badge need' : 'reboot-badge now';
     b.textContent = need ? '⟳ Restart required' : '⚡ Applies now';
-    b.style.cssText = 'display:inline-block;margin:.15em 0 0 .1em;font-size:.72em;' +
-      'padding:.05em .45em;border-radius:4px;vertical-align:middle;' +
-      (need ? 'background:#fdecea;color:#b71c1c;' : 'background:#e8f5e9;color:#1b5e20;');
     anchor.insertAdjacentElement('afterend', b);
   }
 }
