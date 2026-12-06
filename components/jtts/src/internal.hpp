@@ -12,17 +12,18 @@
 
 namespace stackchan::jtts::internal {
 
-// V2 レンダラの鼻音極 (固定)。鼻音ゼロは nasal=0 のときこの周波数に置かれて
-// 極と厳密に打ち消し合う (Klatt 流)。FormantFrame::nasal_zero_hz の既定値も
-// これに合わせておくと、非鼻音フレームとの補間中もゼロが極位置から動かない。
+// Fixed nasal pole for the V2 renderer. When nasal is 0 the nasal zero sits
+// on this frequency and cancels the pole exactly (Klatt style). The default
+// FormantFrame::nasal_zero_hz matches it, so interpolation with a non-nasal
+// frame does not move the zero off the pole.
 constexpr float kNasalPoleHz = 280.0f;
 constexpr float kNasalBwHz = 100.0f;
 
-// 摩擦ノイズのスペクトル整形クラス (V2 のみ)。調音位置ごとにノイズの
-// 帯域が違う: 歯茎の /s z ts/ は 4 kHz 以上、後部歯茎の /sh ch j/ は
-// 2.5–3.5 kHz。Formant は従来通り母音フォルマント BPF で整形 (/h/ 系)。
+// Spectral shape of frication noise (V2 only). The band depends on place:
+// alveolar /s z ts/ is above 4 kHz, postalveolar /sh ch j/ is 2.5-3.5 kHz.
+// Formant keeps the old vowel-formant band-pass shaping (the /h/ family).
 enum class FricationShape : std::uint8_t {
-    Formant = 0,   // 母音フォルマント BPF ×3 (従来動作)
+    Formant = 0,   // three vowel-formant band-pass filters (the previous behaviour)
     Sibilant = 1,  // /s z ts/: HPF 4 kHz + 6.5 kHz 広帯域ピーク
     Palatal = 2,   // /sh ch j/: HPF 2 kHz + 3 kHz 帯域 (bw 1500)
 };

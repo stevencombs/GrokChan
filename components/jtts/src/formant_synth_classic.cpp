@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Kenta IDA <fuga@fugafuga.org>
 // SPDX-License-Identifier: BSL-1.0
 //
-// フォルマント合成 Classic バリアント: インパルス列励起 + 並列 BPF×3。
-// a14bd75 以前の実装の保存版 — ブザー的なロボット声が好みのユーザー向けに
-// jtts_config の "synth": "classic" で選べる。V2 専用パラメータ
-// (glottal_oq / tilt_db) は無視する。bw_scale は有効。
+// Formant synthesis, Classic variant: an impulse train plus three parallel
+// band-pass filters. This keeps the implementation from before a14bd75, for
+// anyone who wants the buzzy robot voice. Select it with "synth": "classic"
+// in jtts_config. V2-only parameters (glottal_oq / tilt_db) are ignored.
+// bw_scale still applies.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -35,8 +36,9 @@ void render_segments_classic(std::span<const Segment> segs, std::vector<std::int
     const bool vibrato_on = opt.vibrato_rate_hz > 0.0f && opt.vibrato_cents > 0.0f;
     const float vib_inc = opt.vibrato_rate_hz / fs;
     float vib_phase = 0.0f;
-    // ノイズは impulse train (RMS≈1) と振幅を揃えるため √3 倍する (一様乱数 [-1,1]
-    // の RMS = 1/√3)。これで breathiness の知覚的ミックスが線形になる。
+    // Scale the noise by sqrt(3) so its amplitude matches the impulse train
+    // (RMS about 1). Uniform noise on [-1, 1] has RMS 1/sqrt(3). Breathiness
+    // then mixes linearly by ear.
     constexpr float kNoiseGain = 1.73205081f;
 
     for (const Segment& seg : segs) {

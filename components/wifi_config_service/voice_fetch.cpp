@@ -22,14 +22,14 @@ namespace {
 
 constexpr const char* kTag = "voice-fetch";
 
-// ダウンロード上限 (voice パーティションのデータ容量 = 4 MiB − ヘッダ)。
+// Download cap (voice-partition payload = 4 MiB minus the header).
 constexpr std::size_t kMaxBytes = 4 * 1024 * 1024 - 16;
 constexpr std::size_t kReadChunk = 8192;
 constexpr int kManifestMaxBytes = 16 * 1024;
 
 bool id_looks_safe(const std::string& id) {
-    // ボイス ID はファイル名の一部 (voices/<id>.htsvoice) になるので、URL/パス
-    // に安全な文字だけ許す。".." も弾いてトラバーサルを封じる。
+    // The voice id becomes part of a filename (voices/<id>.htsvoice), so only
+    // characters that are safe in a URL and a path are allowed. ".." is rejected.
     if (id.empty() || id.size() > 32) return false;
     if (id.find("..") != std::string::npos) return false;
     for (char c : id) {
@@ -102,7 +102,7 @@ const char* fetch_and_install(const std::string& voice_id, const InstallFn& inst
     }
     cleanup();
 
-    // インストール (flash 書き込み + パース)。install は hmm_voice::store。
+    // Install (flash write plus parse). install is hmm_voice::store.
     const char* err = install(buf, static_cast<std::size_t>(cl));
     if (err != nullptr) return err;
     ESP_LOGI(kTag, "voice '%s' installed (%u bytes)", voice_id.c_str(),

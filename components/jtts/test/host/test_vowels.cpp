@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Kenta IDA <fuga@fugafuga.org>
 // SPDX-License-Identifier: BSL-1.0
 //
-// 5 母音「あいうえお」を個別に合成し、各々 RMS と F1 周辺の主成分エネルギー
-// (Goertzel) を検査する自動テスト。
+// Synthesise the five vowels separately and check each one's RMS and the
+// energy around F1 (Goertzel).
 
 #include <cmath>
 #include <cstdint>
@@ -48,7 +48,7 @@ struct VowelCase {
 
 int main() {
     const VowelCase cases[] = {
-        {U"あー", "a", 800, 1200},  // 長音で延ばして測定安定性を上げる
+        {U"あー", "a", 800, 1200},  // lengthened with a long vowel so the measurement is steadier
         {U"いー", "i", 300, 2300},
         {U"うー", "u", 350, 1300},
         {U"えー", "e", 500, 1900},
@@ -73,7 +73,7 @@ int main() {
         }
         double rms = compute_rms(pcm);
 
-        // 末尾 80 ms (= 1280 samples @ 16 kHz) で安定母音区間を測る
+        // Measure the steady vowel on the last 80 ms (1280 samples at 16 kHz).
         std::size_t window = std::min<std::size_t>(pcm.size(), 1280);
         const std::int16_t* steady = pcm.data() + (pcm.size() - window);
         float fs = static_cast<float>(opt.sample_rate_hz);
@@ -89,7 +89,7 @@ int main() {
             std::fprintf(stderr, "[FAIL] %s: rms too low (%.1f)\n", tc.name, rms);
             fail = true;
         }
-        // F1/F2 が高域ノイズ参照より優勢であること
+        // F1 and F2 should dominate a high-band noise reference.
         if (at_f1 < at_4k * 2.0f && at_f2 < at_4k * 2.0f) {
             std::fprintf(stderr,
                          "[FAIL] %s: no formant dominance (F1=%.4f F2=%.4f bg=%.4f)\n",

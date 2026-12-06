@@ -90,11 +90,12 @@ const mcp = new Server(
       tools: {},
     },
     instructions:
-      'Stack-chan は M5Stack 製の卓上ロボット。アバター顔の表情・吹き出し・' +
-      '音声合成 (jtts) を操作できる。`say` のテキストはひらがな必須 ' +
-      '(漢字→読み変換は無し)。表情・吹き出しはユーザーの邪魔にならない範囲で。' +
-      '状態を確認したいときは get_state。device からは boot / touch / say_done ' +
-      '/ conversation_state イベントが Channel 通知として届く。',
+      'Stack-chan is an M5Stack desktop robot. You can drive the avatar face, ' +
+      'the speech balloon, and on-device speech (jtts). Text passed to `say` must ' +
+      'be kana (hiragana or katakana); there is no kanji-to-reading conversion. ' +
+      'Use expressions and balloons lightly so they do not get in the way. ' +
+      'Call get_state to check status. The device pushes boot, touch, say_done, ' +
+      'and conversation_state events as Channel notifications.',
   },
 );
 
@@ -199,18 +200,18 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: 'say',
       description:
-        'Stack-chan に発話させる。テキストはひらがな。漢字は読み取られない (jtts は読み変換器を持たない)。発話中に再度呼ぶと前の発話完了後にキュー実行。',
+        'Speak on Stack-chan. The text must be kana. Kanji is not read (jtts has no reading dictionary). A call during speech is queued until the current utterance finishes.',
       inputSchema: {
         type: 'object',
         properties: {
-          text: { type: 'string', maxLength: 200, description: 'ひらがなのテキスト' },
+          text: { type: 'string', maxLength: 200, description: 'Kana text (hiragana or katakana)' },
         },
         required: ['text'],
       },
     },
     {
       name: 'set_expression',
-      description: 'Stack-chan のアバター表情を変更。',
+      description: 'Change the Stack-chan avatar expression.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -222,7 +223,7 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: 'set_balloon',
       description:
-        'アバター下の吹き出しにテキスト表示。長文はマーキー スクロール。hold_ms 省略時はデフォルト時間。',
+        'Show text in the balloon under the avatar. Long text scrolls as a marquee. Omitting hold_ms uses the default duration.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -234,7 +235,7 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
     },
     {
       name: 'get_state',
-      description: 'Stack-chan の現在状態 (FW バージョン、IP、Wi-Fi、バッテリ、ボード種別) を JSON で返す。',
+      description: 'Return Stack-chan status as JSON (firmware version, IP, Wi-Fi, battery, board kind).',
       inputSchema: { type: 'object', properties: {} },
     },
   ],

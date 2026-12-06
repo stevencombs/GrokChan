@@ -1,14 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Kenta IDA <fuga@fugafuga.org>
 // SPDX-License-Identifier: BSL-1.0
 //
-// gen_units: フォルマント合成でモーラ単位 WAV をブートストラップ生成する。
-// 単位連結 (PSOLA) エンジンのアルゴリズム検証用 — 実音声データのライセンスと
-// 切り離して、パイプライン (pack_jvox.py → unit_synth) 全体をテストできる。
-// 品質向上が目的ではない (それは実音声 DB で置き換える)。
+// gen_units: bootstrap per-mora WAVs with formant synthesis.
+// For checking the unit-selection (PSOLA) algorithm without depending on a
+// licensed recording. The whole pipeline (pack_jvox.py, then unit_synth) can
+// be tested. This is not a quality improvement (swap in a real voice DB for that).
 //
 // Usage: jtts_gen_units <outdir>
-//   outdir/mora_<key hex>.wav (16 kHz i16 mono) と outdir/index.tsv
-//   (key \t kana \t filename) を書き出す。
+//   Writes outdir/mora_<key hex>.wav (16 kHz int16 mono) and outdir/index.tsv
+//   (key, kana, filename).
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -21,7 +21,7 @@ using namespace stackchan::jtts;
 
 namespace {
 
-// kana_table が受理する全モーラ。拗音は「Iモーラ + ゃゅょ」で parse される。
+// Every mora kana_table accepts. Palatalised mora are parsed as an I-mora plus a small ya/yu/yo.
 const char32_t* kMoraKana[] = {
     U"あ", U"い", U"う", U"え", U"お",
     U"か", U"き", U"く", U"け", U"こ", U"が", U"ぎ", U"ぐ", U"げ", U"ご",

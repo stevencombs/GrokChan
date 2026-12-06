@@ -1,19 +1,22 @@
 // SPDX-FileCopyrightText: 2026 Kenta IDA <fuga@fugafuga.org>
 // SPDX-License-Identifier: BSL-1.0
 //
-// モーラ単位連結 + TD-PSOLA エンジン。
-// .jvox の単位波形 (実音声 or ブートストラップ合成) を連結し、ピッチマーク
-// 同期の overlap-add で目標 F0・時間長に変形する。
+// Mora unit selection plus a TD-PSOLA engine.
+// Concatenate .jvox unit waveforms (real speech or bootstrap synthesis) and
+// warp them to the target F0 and duration with pitch-mark-synchronous
+// overlap-add.
 //
-// 連結品質のための 3 つの仕掛け (単位ごとの独立レンダリングだと境界が
-// 「ぼそぼそ」と脈動するのを実測で確認して入れた):
-//   1. 合成ピッチ パルスは発話全体で 1 本の連続列 — 単位境界を跨いでも
-//      パルス間隔が乱れない (無声区間が長いときだけ位相リセット)。
-//   2. グレインは自単位の出力区間に閉じず隣へあふれる — 境界で窓の重なりが
-//      切れてエネルギーの谷ができない (自然なクロスフェードになる)。
-//   3. グレインごとのエネルギー正規化 — 元発話の語尾減衰や強勢が単位ごと
-//      に持ち込まれてモーラ周期の音量脈動になるのを、単位の代表 RMS へ
-//      揃えて平らにする (母音ごとの地の音量差は保つ)。
+// Three tricks for the joins (independent per-unit rendering was measured to
+// pulse at the boundaries):
+//   1. Synthesised pitch pulses are one continuous sequence for the whole
+//      utterance. The spacing does not jump at a unit boundary (phase resets
+//      only after a long voiceless stretch).
+//   2. Grains spill into the neighbour instead of stopping at the unit's own
+//      output. The window overlap is not cut, so there is no energy dip (a
+//      natural crossfade).
+//   3. Per-grain energy normalisation. Tail decay and stress from the source
+//      recording would otherwise pulse once per mora. Grains are levelled to
+//      the unit's reference RMS (the vowel-to-vowel loudness difference stays).
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -27,18 +30,19 @@ namespace {
 
 constexpr float kPi = 3.14159265358979323846f;
 
-// レンダリング計画 1 エントリ = 1 単位の出力配置。
-// テール (最終マーク以降の残差) は出力しない: 中身は元発話の消え際 +
-// トリム余白のほぼ無音で、有声部の間に挟まると単位ごとに音量が落ち込む
-// (実聴で確認)。時間はぜんぶ有声部に配分する。
+// One render-plan entry is one unit's placement in the output.
+// The tail (samples after the last mark) is not played: it is the fade-out of
+// the source plus nearly silent trim, and dropping it between voiced parts
+// ducks the level once per unit (confirmed by listening). All of the time is
+// given to the voiced part.
 struct Placed {
     jvox::UnitView unit;
-    float amp = 1.0f;         // 無声化母音などの減衰
-    std::size_t out0 = 0;     // 単位出力の先頭 (mix 内)
-    std::size_t head_len = 0; // 無声オンセット (verbatim コピー) の長さ
-    std::size_t v_out_len = 0;// 有声部の出力長 (PSOLA)
-    std::size_t total = 0;    // head+voiced+gap を含む占有長
-    float ref_rms = 0.0f;     // グレイン正規化の目標 RMS (単位の代表値)
+    float amp = 1.0f;         // attenuation, for example a devoiced vowel
+    std::size_t out0 = 0;     // start of this unit in the mix
+    std::size_t head_len = 0; // length of the voiceless onset (copied as-is)
+    std::size_t v_out_len = 0;// voiced output length (PSOLA)
+    std::size_t total = 0;    // span including head, voiced part, and gap
+    float ref_rms = 0.0f;     // target RMS for grain normalisation (the unit's reference)
     // 分析写像の範囲 (マーク添字)。末尾は「実のある」(local RMS ≥ 0.4×ref)
     // 最後のマークまで — 元発話の減衰しきった尻尾へ写像すると、正規化の
     // クランプ (≤4×) を超えて音量の谷になる。

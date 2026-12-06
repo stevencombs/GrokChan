@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Kenta IDA <fuga@fugafuga.org>
 // SPDX-License-Identifier: BSL-1.0
 //
-// フォルマント合成 V2: Rosenberg 声門波励起 + Klatt 共振器カスケード。
-// Classic バリアント (インパルス + 並列) は formant_synth_classic.cpp。
+// Formant synthesis V2: Rosenberg glottal pulse plus a cascade of Klatt resonators.
+// The Classic variant (impulse plus parallel filters) is formant_synth_classic.cpp.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -22,7 +22,7 @@ void render_v2(std::span<const Segment> segs, std::vector<std::int16_t>& out,
     const float fs = static_cast<float>(opt.sample_rate_hz);
     const float bw_scale = (opt.bw_scale > 0.0f) ? opt.bw_scale : 1.0f;
 
-    // 有声パス: 声門波 → tilt → NP→NZ→R1→R2→R3→R4→R5 カスケード。
+    // Voiced path: glottal pulse, then tilt, then the NP, NZ, R1..R5 cascade.
     // NP (鼻音極) は固定、NZ (鼻音ゼロ) は nasal=0 で極と同位置 (= 厳密に
     // 打ち消して透過)、nasal>0 で nasal_zero_hz へ移動して反共振が現れる。
     Resonator c1, c2, c3, c4, c5, np;

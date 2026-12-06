@@ -4,19 +4,19 @@
 # task-demo: hand a real task to the grok CLI and show its progress on the robot
 #
 # Usage:
-#   GROKI_HOST=<robot's LAN address> GROKI_TOKEN=<MCP token> ./task-demo "帮我看看这个仓库里有几个 TODO"
+#   GROKI_HOST=<robot's LAN address> GROKI_TOKEN=<MCP token> ./task-demo "How many TODOs are in this repo?"
 #   Optional: GROKI_CWD, the task's working directory (default: the current directory)
 #
 # Flow: the robot shows the thinking face as the task goes out → grok works headless → excited face + a balloon with a summary of the result
 
 set -uo pipefail
-HOST=${GROKI_HOST:?请设 GROKI_HOST（设备局域网地址）}
-TOKEN=${GROKI_TOKEN:?请设 GROKI_TOKEN（设置页 MCP token）}
-TASK=${1:?用法: task-demo "<任务>"}
+HOST=${GROKI_HOST:?Set GROKI_HOST (the robot's address on the LAN)}
+TOKEN=${GROKI_TOKEN:?Set GROKI_TOKEN (the MCP token from the settings page)}
+TASK=${1:?Usage: task-demo "<task>"}
 CWD=${GROKI_CWD:-$PWD}
 
 if ! command -v grok >/dev/null 2>&1; then
-    print -u2 "找不到 grok CLI，请先安装并确保 grok 在 PATH 中"
+    print -u2 "grok CLI not found. Install it and make sure grok is on PATH"
     exit 1
 fi
 
@@ -28,20 +28,20 @@ post() { # post <path> <body> [query]
 
 expr_set() {
     local code=$(post /mcp/expression "$1")
-    [ "$code" = 200 ] || print -u2 "表情 $1 设置返回 $code"
+    [ "$code" = 200 ] || print -u2 "expression $1 returned $code"
 }
 
-print "→ 设备进入思考…"
+print "→ robot is thinking..."
 expr_set thinking
 
-print "→ 派给 grok：$TASK"
+print "→ sending to grok: $TASK"
 OUT=$(grok --no-auto-update -p "$TASK" -m grok-4.6 --output-format json --always-approve --cwd "$CWD" 2>/dev/null)
 RC=$?
 
 if [ $RC -ne 0 ] || [ -z "$OUT" ]; then
     expr_set confused
-    post /mcp/balloon "任务没跑成，先给你个疑惑脸" "?hold_ms=6000" >/dev/null
-    print -u2 "grok 退出码 $RC"
+    post /mcp/balloon "The task did not run." "?hold_ms=6000" >/dev/null
+    print -u2 "grok exited $RC"
     exit 1
 fi
 
@@ -56,13 +56,13 @@ try:
 except Exception:
     t=sys.stdin.read()
 t=' '.join(str(t).split())
-print(t[:60] or '完成')
+print(t[:60] or 'Done')
 ")
 
-print "→ 完成：$SUMMARY"
+print "→ done: $SUMMARY"
 expr_set excited
 post /mcp/balloon "$SUMMARY" "?hold_ms=10000" >/dev/null
 
 sleep 10
 expr_set neutral
-print "→ 结束"
+print "→ finished"

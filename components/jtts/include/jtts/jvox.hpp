@@ -8,42 +8,42 @@
 
 #include "jtts/phoneme.hpp"
 
-// .jvox — モーラ単位 PCM + ピッチマークのパック フォーマット (単位連結 +
-// TD-PSOLA エンジン用の音声 DB)。tools/jvox/pack_jvox.py が生成する。
+// .jvox — packed mora PCM plus pitch marks (the voice DB for unit selection
+// and the TD-PSOLA engine). Produced by tools/jvox/pack_jvox.py.
 //
 //   offset  size  field
 //   0       4     magic "JVOX"
 //   4       1     version (= 1)
-//   5       1     codec (0 = i16 LE PCM / 1 = IMA-ADPCM 4bit — 下記)
+//   5       1     codec (0 = i16 LE PCM / 1 = IMA-ADPCM 4-bit — see below)
 //   6       2     sample_rate (u16 LE)
 //   8       2     unit_count (u16 LE)
 //   10      2     reserved (0)
-//   12      16×N  UnitRec 配列 (下記、key 昇順である必要はない)
+//   12      16*N  UnitRec array (below; keys need not be sorted)
 //   ...     4     marks_total (u32 LE)
-//   ...     2×M   marks: 全 unit のピッチマークを unit 順に連結
-//                 (各値は unit 先頭からのサンプル オフセット)
-//   ...     2×P   pcm: i16 サンプルを unit 順に連結
+//   ...     2*M   marks: every unit's pitch marks, concatenated in unit order
+//                 (each value is a sample offset from the start of that unit)
+//   ...     2*P   pcm: i16 samples concatenated in unit order
 //
 //   UnitRec (16 B):
 //     u16 key            (unit_key() / kMoraicNKey)
 //     u16 mark_count
-//     u32 pcm_off        (pcm ブロック先頭からのサンプル位置)
-//     u32 pcm_len        (サンプル数)
-//     u16 steady_start   (unit 先頭からの母音定常部開始サンプル)
-//     u16 orig_f0_dhz    (収録時平均 F0 × 10)
+//     u32 pcm_off        (sample index from the start of the pcm block)
+//     u32 pcm_len        (number of samples)
+//     u16 steady_start   (sample where the vowel steady-state starts, from the unit start)
+//     u16 orig_f0_dhz    (recorded average F0 times 10)
 //
-// codec = 1 (IMA-ADPCM): pcm ブロックが「u32 sample_count + 4bit ADPCM
-// ニブル列 (下位ニブル→上位ニブル、predictor=0/index=0 開始の単一ストリーム)」
-// に置き換わる。フラッシュ (NVS blob 上限 508 KB) に収めるための転送/保存
-// 形式で、実行前に decode_adpcm() で codec=0 の生形式へ展開してから
-// Db::parse() する。
+// codec = 1 (IMA-ADPCM): the pcm block is replaced by a u32 sample_count plus
+// a nibble stream (low nibble first, one stream starting at predictor=0 and
+// index=0). That is the transfer and storage form that fits in flash (the NVS
+// blob cap is 508 KB). decode_adpcm() expands it to raw codec=0 before
+// Db::parse().
 //
-// バージョン/コーデックの追加は append-only (既存フィールドの意味を変えない)。
+// New versions and codecs are append-only (do not change the meaning of existing fields).
 
 namespace stackchan::jtts::jvox {
 
-// CV モーラの unit キー。Consonant/Vowel の enum 値に依存するが、この enum は
-// append-only (kana_table が参照) なので既存キーは安定。
+// Unit key for a CV mora. It depends on the Consonant and Vowel enum values,
+// and that enum is append-only (kana_table uses it), so existing keys stay stable.
 constexpr std::uint16_t unit_key(Consonant c, Vowel v, bool palatalized) {
     return static_cast<std::uint16_t>((static_cast<unsigned>(c) << 8) |
                                       (static_cast<unsigned>(v) << 1) |
@@ -52,50 +52,50 @@ constexpr std::uint16_t unit_key(Consonant c, Vowel v, bool palatalized) {
 constexpr std::uint16_t unit_key(const Mora& m) {
     return unit_key(m.c, m.v, m.palatalized);
 }
-// 「ん」(MoraicN) 用の特殊キー。
+// Special key for the moraic nasal (ん).
 inline constexpr std::uint16_t kMoraicNKey = 0xFFFE;
 
 struct UnitView {
-    std::span<const std::int16_t> pcm;      // i16 LE (アライン済み前提: 下記 Db 参照)
-    std::span<const std::uint16_t> marks;   // unit 先頭からのサンプル オフセット
+    std::span<const std::int16_t> pcm;      // i16 LE (must be aligned; see Db below)
+    std::span<const std::uint16_t> marks;   // sample offsets from the start of the unit
     std::uint16_t steady_start = 0;
     float orig_f0_hz = 0.0f;
 };
 
-// 読み取り専用ビュー。blob (flash mmap / PSRAM) の寿命は呼び出し側が保証する。
-// blob 先頭は 2 バイト アラインであること (pcm/marks を reinterpret するため)。
+// Read-only view. The caller keeps the blob alive (flash mmap or PSRAM).
+// The blob must start on a 2-byte boundary (pcm and marks are reinterpreted).
 class Db {
 public:
-    // パース + 全レコードの範囲検証。失敗時は valid() == false。
+    // Parse and range-check every record. On failure the optional is empty.
     static std::optional<Db> parse(std::span<const std::uint8_t> blob);
 
     std::uint32_t sample_rate() const { return sample_rate_; }
     std::uint16_t unit_count() const { return unit_count_; }
 
-    // key の unit を返す。無ければ nullopt。
+    // The unit for key, or nullopt if it is missing.
     std::optional<UnitView> find(std::uint16_t key) const;
 
 private:
     std::span<const std::uint8_t> blob_;
     std::uint32_t sample_rate_ = 0;
     std::uint16_t unit_count_ = 0;
-    const std::uint8_t* units_ = nullptr;      // UnitRec 配列先頭
-    const std::uint16_t* marks_ = nullptr;     // marks ブロック先頭
+    const std::uint8_t* units_ = nullptr;      // start of the UnitRec array
+    const std::uint16_t* marks_ = nullptr;     // start of the marks block
     std::uint32_t marks_total_ = 0;
-    const std::int16_t* pcm_ = nullptr;        // pcm ブロック先頭
+    const std::int16_t* pcm_ = nullptr;        // start of the pcm block
     std::uint32_t pcm_total_ = 0;
 };
 
-// --- ADPCM (codec=1) の展開 -------------------------------------------------
+// --- Expand ADPCM (codec=1) -------------------------------------------------
 
-// codec=1 の blob か (magic/version も検査)。
+// True when the blob is codec=1 (also checks magic and version).
 bool is_adpcm(std::span<const std::uint8_t> blob);
 
-// 展開後 (codec=0) のバイト数。blob が不正なら 0。
+// Byte size after expansion to codec=0. 0 if the blob is invalid.
 std::size_t decoded_size(std::span<const std::uint8_t> blob);
 
-// codec=1 blob を codec=0 blob へ展開する。out.size() は decoded_size() 丁度
-// であること (呼び出し側が PSRAM 等に確保する)。成功で true。
+// Expand a codec=1 blob into a codec=0 blob. out.size() must be exactly
+// decoded_size() (the caller allocates it, for example in PSRAM). True on success.
 bool decode_adpcm(std::span<const std::uint8_t> blob, std::span<std::uint8_t> out);
 
 }  // namespace stackchan::jtts::jvox

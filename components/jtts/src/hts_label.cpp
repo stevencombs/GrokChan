@@ -1,15 +1,15 @@
 // SPDX-FileCopyrightText: 2026 Kenta IDA <fuga@fugafuga.org>
 // SPDX-License-Identifier: BSL-1.0
 //
-// かな文字列 → HTS full-context ラベル生成 (辞書・形態素解析なし)。
-// Python リファレンス実装: tools/jvox/hts_label_kana.py (同一ロジック)。
+// Kana string to HTS full-context labels (no dictionary, no morphological analysis).
+// Python reference: tools/jvox/hts_label_kana.py (the same logic).
 //
-// 品詞系フィールド (B/C/D) は xx、アクセントは無指定なら平板型 (type 0)。
-// 読み仕様:
-//   、。，,．.  … 呼気段落境界 (間にポーズが入る)
-//   /          … アクセント句境界 (ポーズなし)
-//   '          … 直前モーラをアクセント核にする (例: きょ'うの/て'んきは)
-//   末尾の？?  … 疑問文フラグ (F3)
+// Part-of-speech fields (B/C/D) are xx. An unspecified accent is flat (type 0).
+// Reading:
+//   、。，,．.  ... breath-group boundary (a pause is inserted)
+//   /          ... accent-phrase boundary (no pause)
+//   '          ... the previous mora is the accent nucleus (example: きょ'うの/て'んきは)
+//   a final ？ or ? ... question flag (F3)
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -22,7 +22,7 @@ namespace {
 
 struct AccentPhrase {
     std::vector<Mora> moras;
-    int accent = 0;  // 0 = 平板
+    int accent = 0;  // 0 = flat
     bool interrogative = false;
 };
 

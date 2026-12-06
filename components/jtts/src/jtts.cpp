@@ -12,10 +12,10 @@
 namespace stackchan::jtts {
 
 namespace {
-// 単位連結エンジンの音声 DB。blob 自体の寿命は set_voice_db の呼び出し側が
-// 持つ (差し替え時は旧 blob を 1 世代残すこと)。Db ビューは shared_ptr の
-// atomic 差し替えにして、合成中のタスクと HTTP アップロードの競合で
-// ぶら下がりポインタを踏まないようにする。
+// Voice DB for the unit-selection engine. The caller of set_voice_db keeps
+// the blob alive (keep one previous generation on a swap). The Db view is
+// swapped with an atomic shared_ptr so a task mid-synthesis and an HTTP
+// upload cannot follow a dangling pointer.
 std::atomic<std::shared_ptr<const jvox::Db>> g_voice_db;
 }  // namespace
 
@@ -66,8 +66,9 @@ void apply_formant_scale(std::vector<internal::Segment>& segs, float scale) {
         f.bw1 *= scale;
         f.bw2 *= scale;
         f.bw3 *= scale;
-        // 鼻音ゼロも声道長に追従させる (V2 の鼻音極は render 側で同率スケール
-        // されるため、ここで揃えないと nasal=0 の打ち消しが崩れる)。
+        // Scale the nasal zero with vocal-tract length too. The V2 nasal pole
+        // is scaled by the same ratio in the renderer, and if this zero is not
+        // scaled with it the nasal=0 cancellation breaks.
         f.nasal_zero_hz *= scale;
     };
     for (auto& s : segs) {
@@ -83,9 +84,9 @@ tl::expected<void, Error> synthesize(std::u32string_view kana,
     out.clear();
     Options opt = resolve_defaults(opt_in);
 
-    // HMM エンジン: ボイスがロード済みなら最優先 (品質最良)。
-    // アクセント記号 (' と /) は HMM のみ解釈し、他エンジンでは
-    // parse_kana が読み飛ばす。
+    // HMM engine: if a voice is loaded it wins (best quality).
+    // Accent marks (' and /) are interpreted only by HMM. The other engines
+    // have parse_kana skip them.
     if (opt.engine == Engine::Auto || opt.engine == Engine::Hmm) {
         if (internal::render_hmm(kana, out, opt)) {
             return {};
@@ -98,9 +99,9 @@ tl::expected<void, Error> synthesize(std::u32string_view kana,
     }
     internal::apply_devoicing(moras);
 
-    // 単位連結エンジン: DB があり、必要な単位が全部揃っていれば
-    // render_units が out を埋めて true。欠け/未ロード/サンプルレート不一致は
-    // フォルマントへ。
+    // Unit selection: if the DB is loaded and every needed unit is present,
+    // render_units fills out and returns true. A missing unit, no DB, or a
+    // sample-rate mismatch falls through to formant synthesis.
     if (opt.engine != Engine::Formant) {
         auto db = g_voice_db.load();
         if (db && db->sample_rate() == opt.sample_rate_hz &&
