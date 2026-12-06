@@ -6,6 +6,12 @@
 #include <array>
 
 #include <esp_log.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+
+#include <wifi_config_service/wifi_config_service.hpp>
+#include "config_service/config_service.hpp"
+#include "shared_state.hpp"
 
 namespace stackchan::app {
 
@@ -45,6 +51,30 @@ std::optional<BatteryReading> BatteryMonitor::read()
         return std::nullopt;
     }
     return BatteryReading{ina_.getBusVoltage(), ina_.getShuntCurrent()};
+}
+
+bool publish_battery(SharedState& state, BatteryMonitor& monitor)
+{
+    std::optional<BatteryReading> reading;
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        reading = monitor.read();
+        if (!reading) return false;
+        if (reading->voltage >= 2.5f && reading->voltage <= 5.0f) break;
+        reading.reset();
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    if (!reading) return false;
+
+    const int mv = static_cast<int>(reading->voltage * 1000.0f + 0.5f);
+    const int ma = static_cast<int>(reading->current * 1000.0f +
+                                    (reading->current >= 0 ? 0.5f : -0.5f));
+    const int pct = battery_percent_from_voltage(reading->voltage);
+    state.battery.mv.store(static_cast<std::int16_t>(mv), std::memory_order_relaxed);
+    state.battery.ma.store(static_cast<std::int16_t>(ma), std::memory_order_relaxed);
+    state.battery.pct.store(static_cast<std::int8_t>(pct), std::memory_order_relaxed);
+    config::notify_battery(mv, ma, pct);
+    wifi_config::set_battery(mv, ma, pct);
+    return true;
 }
 
 int battery_percent_from_voltage(float voltage)

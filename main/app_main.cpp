@@ -26,6 +26,7 @@
 #include "audio_stream_sink.hpp"
 #endif
 #include "avatar_vm/storage.hpp"
+#include "battery.hpp"
 #include "board/audio_module_es8388.hpp"
 #include "board/board.hpp"
 #include "board/si12t_touch.hpp"
@@ -568,6 +569,14 @@ extern "C" void app_main()
         g_state->set_lt_config(cfg.lt_config_json);
     }
     g_state->battery.gauge_enabled.store(cfg.battery_gauge_enabled, std::memory_order_relaxed);
+    // One INA226 sample before Wi-Fi, voice load, and demo_loop. The face
+    // task starts later and would otherwise draw no icon until that loop.
+    if (board.has_battery()) {
+        stackchan::app::BatteryMonitor battery;
+        if (battery.begin()) {
+            (void)stackchan::app::publish_battery(*g_state, battery);
+        }
+    }
     // LED state: replay the persisted values so the strip lights up the same
     // way it did before the reboot. NVS-missing → DeviceConfig's struct
     // defaults (gradient @ ~10%) so a fresh-install device still glows.
@@ -820,16 +829,6 @@ extern "C" void app_main()
     if (!no_servo_bus && cfg.servo_enabled && g_servo_args != nullptr) {
         stackchan::app::start_servo_task(*g_servo_args);
     }
-    // NeoPixel animation task. Driven by SharedState (led_mode / led_color /
-    // led_brightness). Only spun up when the board actually has a strip
-    // (CoreS3 = GPIO9, AtomNyan = GPIO38; both surface a NekomimiLedStrip).
-    if (auto* strip = board.led_strip(); strip != nullptr && !kLedTaskDisabledForDebug) {
-        g_led_args = new stackchan::app::LedTaskArgs{g_state, strip};
-        stackchan::app::start_led_task(*g_led_args);
-    } else if (kLedTaskDisabledForDebug) {
-        ESP_LOGW(kTag, "led_task intentionally NOT started (kLedTaskDisabledForDebug)");
-    }
-
     // ESP-NOW リモコン受信: WiFi(固定チャネル) + esp-now を起動し、受信ポーズを
     // servo 目標角へ写像する。角度は on-wire 生値が 0.1 度想定なので /10 して度に
     // する。servo タスクが台形速度で追従する (speed はゴール速度として素通し)。
@@ -1016,6 +1015,17 @@ extern "C" void app_main()
         for (int i = 0; i < 80 && !stackchan::wifi_config::http_started(); ++i) {
             vTaskDelay(pdMS_TO_TICKS(500));
         }
+        // After httpd owns its 12 KB stack, and before the voice DB fragments
+        // the rest. The strip's DMA buffer comes out of what is left.
+        if (!kLedTaskDisabledForDebug && g_led_args == nullptr) {
+            if (auto* strip = board.led_strip(); strip != nullptr) {
+                if (auto r = strip->begin(); !r) {
+                    ESP_LOGW(kTag, "LED strip begin failed: %d", static_cast<int>(r.error()));
+                }
+                g_led_args = new stackchan::app::LedTaskArgs{g_state, strip};
+                stackchan::app::start_led_task(*g_led_args);
+            }
+        }
         // ASR モードでは重い HMM / unit ボイスをロードしない — その内部/DMA RAM を
         // AFE + マイク I2S DMA に回すため。ウェイクワードの返事「はい」は軽い formant
         // TTS で十分。他モードは従来どおり全ボイスを使う。
@@ -1037,6 +1047,18 @@ extern "C" void app_main()
     // 12 KiB 連続ブロックを取れるようにするため。タスク スタックは PSRAM。
     if (asr_mode) {
         asr_probe_run(*g_state);
+    }
+
+    // Strip RMT starts here so its DMA buffer is not taken out of the block
+    // httpd needs. Left side is the power light from the first frame.
+    if (kLedTaskDisabledForDebug) {
+        ESP_LOGW(kTag, "led_task intentionally NOT started (kLedTaskDisabledForDebug)");
+    } else if (auto* strip = board.led_strip(); strip != nullptr && g_led_args == nullptr) {
+        if (auto r = strip->begin(); !r) {
+            ESP_LOGW(kTag, "LED strip begin failed: %d", static_cast<int>(r.error()));
+        }
+        g_led_args = new stackchan::app::LedTaskArgs{g_state, strip};
+        stackchan::app::start_led_task(*g_led_args);
     }
 
     stackchan::app::run_demo_loop({

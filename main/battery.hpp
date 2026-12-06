@@ -38,4 +38,12 @@ private:
 // piecewise-linear discharge curve (clamped outside 3.30..4.20 V).
 int battery_percent_from_voltage(float voltage);
 
+class SharedState;
+
+// Read once and store mv/ma/pct. Waits out the INA226's first conversion
+// (about 35 ms at the default 16-sample / 1.1 ms settings) so the face icon
+// does not stay blank. A voltage outside 2.5..5.0 V is left unpublished.
+// Safe to call before BLE / HTTP are up: those copies no-op until started.
+bool publish_battery(SharedState& state, BatteryMonitor& monitor);
+
 } // namespace stackchan::app

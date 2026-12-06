@@ -293,8 +293,7 @@ void render_task_entry(void* arg) {
             avatar.tick(now_ms, canvas);
         }
 
-        // Battery level sits on the face. pct stays -1 until the first
-        // INA226 sample, so nothing is drawn during that first moment.
+        // Battery level sits on the face. pct stays -1 until the boot sample.
         const int bat_pct = state->battery.pct.load(std::memory_order_relaxed);
         const bool gauge_shown = bat_pct >= 0;
         if (gauge_shown) {

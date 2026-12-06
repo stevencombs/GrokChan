@@ -33,7 +33,6 @@
 #include "conversation/xai_realtime_client.hpp"
 #include "conversation/xiaozhi_client.hpp"
 #include "led_runtime.hpp"
-#include "settings_sinks.hpp"
 #include "utf8.hpp"
 #include "wifi_sta.hpp"
 
@@ -1069,7 +1068,7 @@ private:
                 thinking_since_ms_ = now_ms();
                 thinking_face_released_ = false;
                 // Already awake: play the reply as it arrives. Otherwise hold
-                // it until the transcript contains "hey retro bot".
+                // it until the transcript contains the wake phrase.
                 hold_for_wake_ = !session_awake();
             }
             break;
@@ -1310,11 +1309,16 @@ private:
             }
         }
         cJSON_Delete(root);
-        state_.speaker.muted.store(mute, std::memory_order_relaxed);
+        // This task's stack lives in PSRAM. A flash write (NVS) or a speaker
+        // driver call from here resets the board. demo_loop applies both.
+        // Clear mute before a non-zero level so that apply does not force
+        // the hardware volume to 0.
+        if (!mute) {
+            state_.speaker.muted.store(false, std::memory_order_relaxed);
+        }
+        state_.speaker.volume_pct.store(static_cast<std::uint16_t>(pct), std::memory_order_relaxed);
         if (mute) {
-            settings_sinks::apply_speaker_volume(static_cast<std::uint16_t>(pct));
-        } else {
-            settings_sinks::apply_speaker_volume_persist(static_cast<std::uint16_t>(pct));
+            state_.speaker.muted.store(true, std::memory_order_relaxed);
         }
         char buf[80];
         std::snprintf(buf, sizeof(buf), "{\"ok\":true,\"level\":%d,\"muted\":%s}", pct,
@@ -1511,7 +1515,8 @@ private:
         awake_until_ms_ = now_ms() + kAwakeWindowMs;
     }
 
-    // "hey retro bot", "retro bot", and the same words run together.
+    // "hey retro bot", "hey retro", "retro bot", and the same words run
+    // together. A lone "retro" does not wake.
     static bool wake_phrase(std::string_view text)
     {
         std::string compact;
@@ -1520,7 +1525,10 @@ private:
             if (c >= 'A' && c <= 'Z') c = static_cast<unsigned char>(c - 'A' + 'a');
             if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) compact.push_back(static_cast<char>(c));
         }
-        return compact.find("retrobot") != std::string::npos;
+        const bool retro = compact.find("retro") != std::string::npos;
+        const bool hey = compact.find("hey") != std::string::npos;
+        const bool bot = compact.find("bot") != std::string::npos;
+        return retro && (hey || bot);
     }
 
     void release_wake_hold()
@@ -1626,8 +1634,9 @@ void conversation_task_entry(void* arg)
 
 void start_conversation_task(ConversationTaskArgs& args)
 {
-    // Stack in PSRAM to save internal RAM: this task is a TLS/WS read-write loop with no flash
-    // writes (same as the say_worker / asr PSRAM stacks), so 8 KiB go back to internal RAM.
+    // Stack in PSRAM to save internal RAM. This task must not touch flash or
+    // NVS: the cache turns off during a flash op and a PSRAM stack faults.
+    // Volume changes are atomics; demo_loop applies the speaker and saves.
     constexpr UBaseType_t kCaps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
     xTaskCreatePinnedToCoreWithCaps(conversation_task_entry, "conversation", 8192, &args, 5, nullptr,
                                     0, kCaps);

@@ -92,8 +92,12 @@ constexpr const char* kTag = "stackchan";
     app::BatteryMonitor battery;
     if (has_battery) {
         battery.begin();
+        // app_main already published one sample. This refresh reaches BLE
+        // and HTTP, which were not up for that first read.
+        (void)app::publish_battery(*g_state, battery);
     }
-    std::uint32_t next_battery_ms = 0;
+    std::uint32_t next_battery_ms =
+        static_cast<std::uint32_t>(esp_timer_get_time() / 1000) + kBatteryPeriodMs;
 
     // Nadenade (head-petting) detection on the top-mounted Si12T sensor.
     //
@@ -238,16 +242,7 @@ constexpr const char* kTag = "stackchan";
         // the device UI (SharedState) + the BLE / Wi-Fi settings services.
         if (has_battery && now_ms >= next_battery_ms) {
             next_battery_ms = now_ms + kBatteryPeriodMs;
-            if (auto r = battery.read()) {
-                const int mv = static_cast<int>(r->voltage * 1000.0f + 0.5f);
-                const int ma = static_cast<int>(r->current * 1000.0f + (r->current >= 0 ? 0.5f : -0.5f));
-                const int pct = app::battery_percent_from_voltage(r->voltage);
-                g_state->battery.mv.store(static_cast<std::int16_t>(mv), std::memory_order_relaxed);
-                g_state->battery.ma.store(static_cast<std::int16_t>(ma), std::memory_order_relaxed);
-                g_state->battery.pct.store(static_cast<std::int8_t>(pct), std::memory_order_relaxed);
-                config::notify_battery(mv, ma, pct);
-                wifi_config::set_battery(mv, ma, pct);
-            }
+            (void)app::publish_battery(*g_state, battery);
         }
 
         // On-device overlay input. Button-driven screens (atom_status's

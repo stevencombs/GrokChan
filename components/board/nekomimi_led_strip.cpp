@@ -3,6 +3,7 @@
 
 #include "board/nekomimi_led_strip.hpp"
 
+#include <esp_heap_caps.h>
 #include <esp_log.h>
 #include <led_strip.h>
 #include <led_strip_rmt.h>
@@ -42,17 +43,40 @@ tl::expected<void, Error> NekomimiLedStrip::begin()
     strip_cfg.color_component_format = LED_STRIP_COLOR_COMPONENT_FMT_GRB;
     strip_cfg.flags.invert_out = 0;
 
-    led_strip_rmt_config_t rmt_cfg{};
-    rmt_cfg.clk_src = RMT_CLK_SRC_DEFAULT;
-    rmt_cfg.resolution_hz = kRmtResolutionHz;
-    // Single mem block (48 symbols) is plenty for 18 LEDs × 24 bits = 432
-    // symbols streamed in DMA-less mode (driver chunks internally).
-    rmt_cfg.mem_block_symbols = 48;
-    rmt_cfg.flags.with_dma = 0;
+    // 18 LEDs × 24 bits + reset = 433 symbols. The first encode fills the
+    // whole DMA buffer before the wire starts, so 512 symbols clocks every
+    // LED with no mid-frame refill. A 4 KB buffer taken before httpd steals
+    // the one 12 KB internal block and the settings server never starts.
+    // Use DMA only once that block is already gone (largest leftover is
+    // under 12 KB and still holds 2 KB). Otherwise stay on RMT memory.
+    struct Attempt {
+        std::uint32_t symbols;
+        int dma;
+    };
+    const std::size_t dma_largest =
+        heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+    const bool dma_fits = dma_largest >= 2560 && dma_largest < 12 * 1024;
+    const Attempt kAttempts[] = {{512, 1}, {192, 0}, {48, 0}};
 
-    if (const esp_err_t err = led_strip_new_rmt_device(&strip_cfg, &rmt_cfg, &handle_); err != ESP_OK) {
-        ESP_LOGE(kTag, "led_strip_new_rmt_device failed: %s", esp_err_to_name(err));
+    esp_err_t err = ESP_FAIL;
+    for (int i = dma_fits ? 0 : 1; i < 3; ++i) {
+        const Attempt& attempt = kAttempts[i];
+        led_strip_rmt_config_t rmt_cfg{};
+        rmt_cfg.clk_src = RMT_CLK_SRC_DEFAULT;
+        rmt_cfg.resolution_hz = kRmtResolutionHz;
+        rmt_cfg.mem_block_symbols = attempt.symbols;
+        rmt_cfg.flags.with_dma = attempt.dma;
+        err = led_strip_new_rmt_device(&strip_cfg, &rmt_cfg, &handle_);
+        if (err == ESP_OK && handle_ != nullptr) {
+            ESP_LOGI(kTag, "strip up: symbols=%u dma=%d",
+                     static_cast<unsigned>(attempt.symbols), attempt.dma);
+            break;
+        }
         handle_ = nullptr;
+        ESP_LOGW(kTag, "rmt symbols=%u dma=%d failed: %s",
+                 static_cast<unsigned>(attempt.symbols), attempt.dma, esp_err_to_name(err));
+    }
+    if (handle_ == nullptr) {
         return tl::unexpected{Error::LedStripIo};
     }
     clear();

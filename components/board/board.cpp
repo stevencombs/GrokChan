@@ -202,15 +202,12 @@ tl::expected<Board, Error> Board::begin()
     // came from an I2C scan touching AXP2101 (0x34); the scan code is no
     // longer in the tree and accessing 0x34 is forbidden — see CLAUDE.md /
     // the docs §1.
+    // The RMT channel is installed later, after httpd has taken its 12 KB
+    // internal stack. Installing it here used to leave that alloc short.
     LedStrip* led = board.impl_->led();
-    if (led != nullptr) {
-        if (auto r = led->begin(); !r) {
-            ESP_LOGW(kTag, "LED strip begin failed: %d", static_cast<int>(r.error()));
-        }
-    }
     ESP_LOGI(kTag, "board initialized: kind=%s (servo power: OFF, leds: %s)",
              kind == BoardKind::M5Base ? "M5Base" : "TakaoBase",
-             led != nullptr ? "ready" : "none");
+             led != nullptr ? "deferred" : "none");
     return board;
 }
 
