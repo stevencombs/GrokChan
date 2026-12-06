@@ -41,6 +41,7 @@
 #include "demo_loop.hpp"
 #include "device_ui.hpp"
 #include "diag.hpp"
+#include "hang_diag.hpp"
 #include "i2c_dump.hpp"
 #include "led_task.hpp"
 #include "mic_lip_sync_task.hpp"
@@ -172,6 +173,8 @@ extern "C" void app_main()
     // monitor_log.py pulses DTR/RTS and shows up here as a USB/external reset,
     // so use `make monitor` (stays attached) to catch a *natural* crash reason.
     ESP_LOGW(kTag, "reset reason: %d", static_cast<int>(esp_reset_reason()));
+    // RTC breadcrumb from the previous run (no-op unless CONFIG_GROKCHAN_DIAG).
+    stackchan::app::diag_boot_note();
 
     // Log every failed heap alloc (size + caps + caller + remaining heap).
     // This is how the esp-aes "Failed to allocate memory" finally gets a
@@ -185,7 +188,14 @@ extern "C" void app_main()
     // core came up. The promotion happens after core init completes; see the
     // ESP_OTA_IMG_PENDING_VERIFY self-test at the "ready" point below.
 
-    xTaskCreatePinnedToCore(heap_monitor_task, "heap_mon", 3072, nullptr, 1, nullptr, 1);
+    // diag_stack_hwm() prints one line per task. The diagnostic build gives
+    // that table another 1 KB so the monitor task itself is not the crash.
+#if CONFIG_GROKCHAN_DIAG
+    constexpr std::uint32_t kHeapMonStack = 4096;
+#else
+    constexpr std::uint32_t kHeapMonStack = 3072;
+#endif
+    xTaskCreatePinnedToCore(heap_monitor_task, "heap_mon", kHeapMonStack, nullptr, 1, nullptr, 1);
 
     auto board_result = stackchan::board::Board::begin();
     if (!board_result) {
@@ -195,6 +205,8 @@ extern "C" void app_main()
         }
     }
     auto& board = *board_result;
+    // After M5.begin() so the heartbeat can read Mic.isRecording().
+    stackchan::app::diag_start_heartbeat();
     // Static per-board traits. Runtime discoveries that cut across the board
     // kind (the Module Audio probe below) are folded into this local copy in
     // one place; everything downstream reads the profile, not board.kind().
@@ -561,6 +573,7 @@ extern "C" void app_main()
     // the entire audio session is silently dropped — every subsequent
     // audio_data write sees g_audio_sink == nullptr and bails.
     g_state = new stackchan::app::SharedState{};
+    stackchan::app::diag_attach_state(g_state);
     stackchan::app::settings_sinks::attach_state(*g_state);
     // Seed the speaker volume atom from NVS. apply_speaker_volume was
     // already called before g_state existed (the boot arpeggio block,

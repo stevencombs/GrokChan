@@ -60,6 +60,16 @@ menu "Stack-chan feature gates"
             main/wifi_audio listener (UDP RTP/L16/μ-law/AAC). Allocates a
             multi-second PSRAM jitter ring; OFF for AtomS3.
 
+    config GROKCHAN_DIAG
+        bool "Hang diagnostic: heartbeat, RTC breadcrumb, stage markers"
+        default n
+        help
+            Core 0 heartbeat (tag "hb", 1 s) plus an RTC_NOINIT boot record
+            and stage markers around enter_listening, the LED refresh, and
+            M5.update. Use it to tell a silent USB-Serial-JTAG console from
+            a hang or a hidden reboot. Default off; sdkconfig.defaults.cores3
+            turns it on. Turn off to drop the task and the extra logs.
+
     config STACKCHAN_ESPNOW_REMOTE_ENABLED
         bool "Enable ESP-NOW remote-control receiver mode"
         default y

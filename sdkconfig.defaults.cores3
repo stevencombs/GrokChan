@@ -113,3 +113,14 @@ CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=65536
 # 時のみ余裕が減るが、動作は維持。
 CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=3
 CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=4
+
+# Hang diagnostic for the silent USB-Serial-JTAG console after the
+# conversation session reaches Listening. Heartbeat + RTC breadcrumb +
+# stage markers. Revert this line (and the Kconfig) to drop it.
+CONFIG_GROKCHAN_DIAG=y
+
+# A stuck task must panic-print and reboot so the next boot's RTC line has
+# a real reset reason. Default panic behaviour stays print-and-reboot.
+# Do not add a coredump partition; the panic text and the RTC record are
+# the capture path.
+CONFIG_ESP_TASK_WDT_PANIC=y

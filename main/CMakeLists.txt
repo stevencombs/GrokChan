@@ -44,6 +44,7 @@ set(_main_srcs
     "demo_loop.cpp"
     "device_ui.cpp"
     "diag.cpp"
+    "hang_diag.cpp"
     "face_config.cpp"
     "i2c_dump.cpp"
     "led_task.cpp"
