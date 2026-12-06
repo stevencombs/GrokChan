@@ -37,6 +37,44 @@ using avatar::RichCanvas;
 // silent. Drawn in the top-left corner — on touch boards the same corner is
 // the tap zone (device_ui::handle_tap) that toggles the flag, so the badge
 // doubles as the "tap here to unmute" affordance.
+// Small battery glyph just left of the top-right settings corner, so a
+// tap on the corner still opens settings and a tap on the top-left still
+// mutes. The number uses the built-in font, not the large caption font.
+void draw_battery(RichCanvas& canvas, int pct)
+{
+    constexpr int body_w = 24;
+    constexpr int body_h = 12;
+    constexpr int nub_w = 3;
+    const int right = canvas.width() - 64 - 4;
+    const int x = right - body_w - nub_w;
+    const int y = 8;
+    const std::uint16_t outline = canvas.color565(235, 235, 235);
+    const std::uint16_t empty = canvas.color565(16, 16, 16);
+    std::uint16_t fill = canvas.color565(80, 220, 120);
+    int shown = pct;
+    if (shown > 100) shown = 100;
+    if (shown < 20) fill = canvas.color565(230, 80, 80);
+    else if (shown < 40) fill = canvas.color565(235, 200, 90);
+
+    canvas.fillRoundRect(x, y, body_w, body_h, 2, empty);
+    canvas.drawRoundRect(x, y, body_w, body_h, 2, outline);
+    canvas.fillRect(x + body_w, y + 3, nub_w, body_h - 6, outline);
+    if (shown > 0) {
+        int w = (body_w - 4) * shown / 100;
+        if (w < 1) w = 1;
+        canvas.fillRect(x + 2, y + 2, w, body_h - 4, fill);
+    }
+    if (pct >= 0) {
+        char buf[8];
+        std::snprintf(buf, sizeof(buf), "%d", shown);
+        canvas.setFont(nullptr);
+        canvas.setTextSize(1);
+        canvas.setTextColor(outline);
+        canvas.setTextDatum(lgfx::textdatum_t::middle_right);
+        canvas.drawString(buf, x - 3, y + body_h / 2);
+    }
+}
+
 void draw_mute_badge(RichCanvas& canvas, int x, int y) {
     constexpr int w = 34, h = 16;
     const std::uint16_t white = canvas.color565(235, 235, 235);
@@ -255,16 +293,20 @@ void render_task_entry(void* arg) {
             avatar.tick(now_ms, canvas);
         }
 
-        // The battery gauge is not drawn on the face: the value is still
-        // available in SharedState and on the settings page. The badge layout keeps its place.
-        const bool gauge_shown = false;
+        // Battery level sits on the face. pct stays -1 until the first
+        // INA226 sample, so nothing is drawn during that first moment.
+        const int bat_pct = state->battery.pct.load(std::memory_order_relaxed);
+        const bool gauge_shown = bat_pct >= 0;
+        if (gauge_shown) {
+            draw_battery(canvas, bat_pct);
+        }
 
         // Mute badge, below the battery gauge when both are up. Round
         // panels (StopWatch) inset it to the inscribed square so it stays
         // on the visible circle.
         if (state->speaker.muted.load(std::memory_order_relaxed)) {
             const int inset = args.circular_display ? static_cast<int>(canvas_w * (1.0f - 0.70710678f) * 0.5f) + 4 : 6;
-            draw_mute_badge(canvas, inset, inset + (gauge_shown ? 22 : 0));
+            draw_mute_badge(canvas, inset, inset);
         }
 
         canvas.end_frame();

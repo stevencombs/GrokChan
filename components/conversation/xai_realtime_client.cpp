@@ -665,6 +665,8 @@ private:
 
         cJSON* vad = cJSON_AddObjectToObject(session, "turn_detection");
         cJSON_AddStringToObject(vad, "type", "server_vad");
+        // End the user's turn sooner. The server default waits 500 ms of silence.
+        cJSON_AddNumberToObject(vad, "silence_duration_ms", 250);
 
         cJSON* audio = cJSON_AddObjectToObject(session, "audio");
         cJSON* in = cJSON_AddObjectToObject(audio, "input");

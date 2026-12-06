@@ -7,6 +7,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <deque>
 #include <string>
@@ -32,6 +33,7 @@
 #include "conversation/xai_realtime_client.hpp"
 #include "conversation/xiaozhi_client.hpp"
 #include "led_runtime.hpp"
+#include "settings_sinks.hpp"
 #include "utf8.hpp"
 #include "wifi_sta.hpp"
 
@@ -66,10 +68,9 @@ constexpr std::size_t kSegmentSamples = kConversationSegmentSamples;
 constexpr std::size_t kSegmentBuffers = kConversationSegmentBuffers;
 constexpr int kSpeakerChannel = 0;
 
-// Streaming playback: start speaking once this many ms of reply audio has
-// been buffered, rather than waiting for the whole reply. Jitter margin
-// against network hiccups. Scaled to actual speaker_sample_rate_ at use.
-constexpr std::uint32_t kJitterBufferMs = 300;
+// Start playback once this much audio is buffered. Kept short so a tap
+// is heard quickly. Scaled to speaker_sample_rate_ at use.
+constexpr std::uint32_t kJitterBufferMs = 80;
 
 // Mic / speaker I2S handoff settle time (matches the existing audio code).
 constexpr TickType_t kI2sSettle = pdMS_TO_TICKS(20);
@@ -138,6 +139,21 @@ conv::ToolDefinition make_set_head_pose_tool()
         .parameters_json =
             R"({"type":"object","properties":{)"
             R"("yaw_deg":{"type":"number"},"pitch_deg":{"type":"number"}},"required":["yaw_deg","pitch_deg"]})",
+    };
+}
+
+conv::ToolDefinition make_set_volume_tool()
+{
+    return conv::ToolDefinition{
+        .name = "set_volume",
+        .description =
+            "Change how loud the speaker is. Use it when the user asks to turn the volume up or down, "
+            "set a level, mute, or unmute. level is 0 to 100. direction is up, down, mute, or unmute "
+            "when they do not give a number. Then say the new level out loud.",
+        .parameters_json =
+            R"({"type":"object","properties":{)"
+            R"("level":{"type":"integer","minimum":0,"maximum":100},)"
+            R"("direction":{"type":"string","enum":["up","down","mute","unmute"]}}})",
     };
 }
 
@@ -406,7 +422,8 @@ private:
                 "You look up weather, news, and other facts with web search on this robot. "
                 "Stay quiet until the user says hey retro bot or taps your screen. "
                 "A screen tap already plays an English greeting. Do not repeat that greeting. "
-                "After the greeting, keep talking with them until they tap the screen again.";
+                "After the greeting, keep talking with them until they tap the screen again. "
+                "When the user asks to change the volume, call set_volume, then say the new level.";
             if (!system_prompt_.empty()) {
                 cfg.instructions = system_prompt_ + " Always speak English. Never speak Chinese.";
             }
@@ -422,6 +439,7 @@ private:
         if (provider_ != config::Provider::XiaoZhi) {
             cfg.tools.push_back(make_set_expression_tool());
             cfg.tools.push_back(make_set_head_pose_tool());
+            cfg.tools.push_back(make_set_volume_tool());
             cfg.tools.push_back(make_speak_katakoto_tool());
         }
         config_ = cfg;
@@ -663,6 +681,7 @@ private:
 
         discard_reply_ = false;
         await_fresh_audio_ = true;
+        state_.clear_balloon();
         if (local_ == Local::Thinking) {
             (void)client_->cancel_response();
         }
@@ -827,7 +846,6 @@ private:
         ESP_LOGI(kTag, "barge-in: user touched the head, interrupting reply");
         M5.Speaker.stop();
         (void)client_->cancel_response();
-        state_.set_balloon_text("I'm here.", /*hold_ms=*/1500);
         log_playback_metrics();
         enter_listening();
     }
@@ -884,6 +902,8 @@ private:
         seg_next_ = 0;
         playback_start_ms_ = now_ms();
         playback_start_us_ = now_us();
+        // The bottom caption was redrawn every frame and delayed the reply.
+        state_.clear_balloon();
         set_local(Local::Speaking);
         ESP_LOGI(kTag, "speaking (streaming)");
     }
@@ -1058,11 +1078,6 @@ private:
             if (discard_reply_) break;
             ESP_LOGI(kTag, "user: %s", ev.text.c_str());
             state_.note_face_activity();
-            // Only accepted turns get a balloon. Asleep noise was showing
-            // up as a Chinese prompt.
-            if (!ev.text.empty() && (wake_phrase(ev.text) || session_awake())) {
-                state_.set_balloon_text(ev.text, /*hold_ms=*/2500);
-            }
             if (wake_phrase(ev.text)) {
                 ESP_LOGI(kTag, "wake phrase heard");
                 mark_awake();
@@ -1090,9 +1105,6 @@ private:
                 assistant_text_ = ev.text;
             }
             ESP_LOGI(kTag, "assistant: %s", assistant_text_.c_str());
-            if (!assistant_text_.empty()) {
-                state_.set_balloon_text(assistant_text_, /*hold_ms=*/0);
-            }
             break;
 
         case conv::ConversationEventType::AssistantAudioChunk:
@@ -1193,7 +1205,6 @@ private:
                                          ev.error == conv::ConversationError::TransportInit;
             if (transport_error) {
                 ESP_LOGE(kTag, "transport error: %s — reconnecting", ev.text.c_str());
-                state_.set_balloon_text("Connection error", /*hold_ms=*/3000);
                 recover_after_error();
             } else {
                 ESP_LOGW(kTag, "server error (non-fatal): %s", ev.text.c_str());
@@ -1247,6 +1258,8 @@ private:
             result = handle_set_expression(call.arguments_json);
         } else if (call.name == "set_head_pose") {
             result = handle_set_head_pose(call.arguments_json);
+        } else if (call.name == "set_volume") {
+            result = handle_set_volume(call.arguments_json);
         } else if (call.name == "speak_katakoto") {
             result = handle_speak_katakoto(call.arguments_json);
         }
@@ -1259,6 +1272,55 @@ private:
         if (!r) {
             ESP_LOGE(kTag, "submit_tool_result failed: %d", static_cast<int>(r.error()));
         }
+    }
+
+    std::string handle_set_volume(const std::string& args)
+    {
+        cJSON* root = cJSON_Parse(args.c_str());
+        if (root == nullptr) {
+            return R"({"ok":false,"error":"bad arguments"})";
+        }
+        const cJSON* level = cJSON_GetObjectItemCaseSensitive(root, "level");
+        const cJSON* direction = cJSON_GetObjectItemCaseSensitive(root, "direction");
+        int pct = static_cast<int>(state_.speaker.volume_pct.load(std::memory_order_relaxed));
+        bool mute = state_.speaker.muted.load(std::memory_order_relaxed);
+        if (cJSON_IsNumber(level)) {
+            pct = static_cast<int>(level->valuedouble);
+            if (pct < 0) pct = 0;
+            if (pct > 100) pct = 100;
+            mute = pct == 0;
+        } else if (cJSON_IsString(direction) && direction->valuestring != nullptr) {
+            const char* d = direction->valuestring;
+            if (std::strcmp(d, "up") == 0) {
+                pct += 20;
+                if (pct > 200) pct = 200;
+                mute = false;
+            } else if (std::strcmp(d, "down") == 0) {
+                pct -= 20;
+                if (pct < 0) pct = 0;
+                mute = pct == 0;
+            } else if (std::strcmp(d, "mute") == 0) {
+                mute = true;
+            } else if (std::strcmp(d, "unmute") == 0) {
+                mute = false;
+                if (pct < 20) pct = 40;
+            } else {
+                cJSON_Delete(root);
+                return R"({"ok":false,"error":"unknown direction"})";
+            }
+        }
+        cJSON_Delete(root);
+        state_.speaker.muted.store(mute, std::memory_order_relaxed);
+        if (mute) {
+            settings_sinks::apply_speaker_volume(static_cast<std::uint16_t>(pct));
+        } else {
+            settings_sinks::apply_speaker_volume_persist(static_cast<std::uint16_t>(pct));
+        }
+        char buf[80];
+        std::snprintf(buf, sizeof(buf), "{\"ok\":true,\"level\":%d,\"muted\":%s}", pct,
+                      mute ? "true" : "false");
+        ESP_LOGI(kTag, "volume level=%d muted=%d", pct, mute ? 1 : 0);
+        return buf;
     }
 
     std::string handle_set_expression(const std::string& args)
