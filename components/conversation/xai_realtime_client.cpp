@@ -653,7 +653,9 @@ private:
         }
 
         cJSON* reasoning = cJSON_AddObjectToObject(session, "reasoning");
-        cJSON_AddStringToObject(reasoning, "effort", "high");
+        // "none" so a tap or wake phrase is spoken immediately. "high" waits
+        // on a reasoning pass and the robot sounds silent.
+        cJSON_AddStringToObject(reasoning, "effort", "none");
 
         cJSON* vad = cJSON_AddObjectToObject(session, "turn_detection");
         cJSON_AddStringToObject(vad, "type", "server_vad");
@@ -664,6 +666,9 @@ private:
         cJSON_AddStringToObject(in_fmt, "type", "audio/pcmu");
         cJSON* tr = cJSON_AddObjectToObject(in, "transcription");
         cJSON_AddStringToObject(tr, "language_hint", "en");
+        cJSON* keyterms = cJSON_AddArrayToObject(tr, "keyterms");
+        cJSON_AddItemToArray(keyterms, cJSON_CreateString("hey retro bot"));
+        cJSON_AddItemToArray(keyterms, cJSON_CreateString("retro bot"));
 
         cJSON* out = cJSON_AddObjectToObject(audio, "output");
         cJSON* out_fmt = cJSON_AddObjectToObject(out, "format");

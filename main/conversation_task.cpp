@@ -400,6 +400,8 @@ private:
                 " Your name is retro bot."
                 " You look up weather, news, and other facts with web search, on this robot, "
                 "with no computer in between. Keep the answer short enough to say aloud."
+                " Stay quiet until the user says hey retro bot, or taps your screen."
+                " After either of those, talk with them until the topic ends."
                 " When the user taps your screen, greet them in one short sentence and listen.";
         } else {
             cfg.model = CONFIG_STACKCHAN_OPENAI_REALTIME_MODEL;
@@ -650,9 +652,17 @@ private:
             (void)client_->cancel_response();
             enter_listening();
         }
+        // A tap is a wake. Enter Thinking before the greeting audio arrives,
+        // or the playback path drops every chunk while we are still Listening.
+        mark_awake();
+        hold_for_wake_ = false;
+        set_local(Local::Thinking);
+        thinking_since_ms_ = now;
+        thinking_face_released_ = false;
         auto sent = client_->request_attention();
         if (!sent) {
             ESP_LOGW(kTag, "screen wake not sent");
+            enter_listening();
             return;
         }
         last_screen_wake_ms_ = now;
@@ -670,6 +680,13 @@ private:
             service_mic();
             break;
         case Local::Thinking:
+            // Asleep turns are buffered until the transcript shows the wake
+            // phrase. Give up if that transcript never arrives.
+            if (hold_for_wake_ && now_ms() - thinking_since_ms_ > kWakeHoldMs) {
+                ESP_LOGI(kTag, "no wake phrase — staying quiet");
+                reject_unwoken_turn();
+                break;
+            }
             if (!thinking_face_released_ && now_ms() - thinking_since_ms_ > kThinkingFaceMs) {
                 thinking_face_released_ = true;
                 state_.set_voice_state(avatar::VoiceState::Idle);
@@ -813,6 +830,7 @@ private:
         assistant_pcm_.reserve(speaker_sample_rate_ * 20); // ~20 s headroom
         assistant_text_.clear();
         audio_complete_ = false;
+        hold_for_wake_ = false;
         // Drop any barge-in tap that arrived during the just-finished turn so it
         // can't immediately re-trigger now that we're listening again.
         state_.barge_in_request.store(false, std::memory_order_relaxed);
@@ -995,6 +1013,9 @@ private:
                 set_local(Local::Thinking);
                 thinking_since_ms_ = now_ms();
                 thinking_face_released_ = false;
+                // Already awake: play the reply as it arrives. Otherwise hold
+                // it until the transcript contains "hey retro bot".
+                hold_for_wake_ = !session_awake();
             }
             break;
 
@@ -1003,6 +1024,20 @@ private:
             state_.note_face_activity();
             if (!ev.text.empty()) {
                 state_.set_balloon_text(ev.text, /*hold_ms=*/2500);
+            }
+            if (wake_phrase(ev.text)) {
+                ESP_LOGI(kTag, "wake phrase heard");
+                mark_awake();
+            } else if (session_awake()) {
+                mark_awake();
+            }
+            if (hold_for_wake_) {
+                if (session_awake()) {
+                    release_wake_hold();
+                } else {
+                    ESP_LOGI(kTag, "ignoring speech without wake phrase");
+                    reject_unwoken_turn();
+                }
             }
             break;
 
@@ -1021,6 +1056,15 @@ private:
             break;
 
         case conv::ConversationEventType::AssistantAudioChunk:
+            // A reply can start before speech_stopped (screen tap, or the
+            // server beginning audio while we are still marked Listening).
+            // Accept those chunks, or the speaker stays silent.
+            if (ev.audio && local_ == Local::Listening) {
+                set_local(Local::Thinking);
+                thinking_since_ms_ = now_ms();
+                thinking_face_released_ = false;
+                if (!session_awake()) hold_for_wake_ = true;
+            }
             // Ignore late chunks for a turn we already abandoned (barge-in).
             if (ev.audio && (local_ == Local::Thinking || local_ == Local::Speaking)) {
                 const std::int64_t recv = now_us();
@@ -1031,7 +1075,8 @@ private:
                 pending_chunks_.push_back({assistant_pcm_.size(), recv});
                 // Streaming: start playback as soon as the jitter buffer fills,
                 // rather than waiting for the whole reply.
-                if (local_ == Local::Thinking && assistant_pcm_.size() >= jitter_buffer_samples_) {
+                if (!hold_for_wake_ && local_ == Local::Thinking &&
+                    assistant_pcm_.size() >= jitter_buffer_samples_) {
                     tool_pending_ = false;
                     start_speaking();
                 }
@@ -1042,7 +1087,7 @@ private:
             audio_complete_ = true;
             // Reply shorter than the jitter buffer — it never tripped the
             // streaming start, so begin playback now.
-            if (local_ == Local::Thinking && !assistant_pcm_.empty()) {
+            if (!hold_for_wake_ && local_ == Local::Thinking && !assistant_pcm_.empty()) {
                 tool_pending_ = false;
                 start_speaking();
             }
@@ -1319,6 +1364,56 @@ private:
     config::Provider provider_;
     board::Si12tTouch* touch_; // top touch sensor for barge-in (may be null)
     std::uint32_t last_screen_wake_ms_{0};
+    // Awake until this uptime. 0 means the wake phrase or a screen tap is
+    // still required. Sliding window, extended by each accepted turn.
+    std::uint32_t awake_until_ms_{0};
+    // Reply audio is buffered, not played, until the transcript is accepted.
+    bool hold_for_wake_{false};
+
+    static constexpr std::uint32_t kAwakeWindowMs = 60000;
+    static constexpr std::uint32_t kWakeHoldMs = 4000;
+
+    bool session_awake() const
+    {
+        return awake_until_ms_ != 0 && now_ms() < awake_until_ms_;
+    }
+
+    void mark_awake()
+    {
+        awake_until_ms_ = now_ms() + kAwakeWindowMs;
+    }
+
+    // "hey retro bot", "retro bot", and the same words run together.
+    static bool wake_phrase(std::string_view text)
+    {
+        std::string compact;
+        compact.reserve(text.size());
+        for (unsigned char c : text) {
+            if (c >= 'A' && c <= 'Z') c = static_cast<unsigned char>(c - 'A' + 'a');
+            if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) compact.push_back(static_cast<char>(c));
+        }
+        return compact.find("retrobot") != std::string::npos;
+    }
+
+    void release_wake_hold()
+    {
+        hold_for_wake_ = false;
+        if (local_ == Local::Thinking && !assistant_pcm_.empty()) {
+            tool_pending_ = false;
+            start_speaking();
+        }
+    }
+
+    void reject_unwoken_turn()
+    {
+        hold_for_wake_ = false;
+        (void)client_->cancel_response();
+        assistant_pcm_.clear();
+        pending_chunks_.clear();
+        audio_complete_ = false;
+        assistant_text_.clear();
+        if (local_ != Local::Listening) enter_listening();
+    }
     std::string xiaozhi_url_;
     std::string xiaozhi_token_;
     std::string system_prompt_;
