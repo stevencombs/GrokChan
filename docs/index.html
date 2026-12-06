@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ja">
+<html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -33,22 +33,22 @@
 <body>
 <h1>🤖 Groki Bot Web Flasher</h1>
 <p class="sub">
-  ブラウザから M5Stack CoreS3 にスタックチャン用ファームウェアを書き込みます。
-  <br>初回 / リカバリ時用。普段のアップデートは
-  <a href="./settings.html">BLE 設定ページ</a> から OTA でどうぞ。
-  <br>Chrome / Edge など <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Serial_API#browser_compatibility" target="_blank" rel="noopener">WebSerial 対応ブラウザ</a>が必要です。
+  Writes Groki Bot firmware to an M5Stack CoreS3 from the browser.
+  <br>For first-time setup and recovery. For everyday updates, use OTA from the
+  <a href="./settings.html">Bluetooth settings page</a>.
+  <br>You need a <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Serial_API#browser_compatibility" target="_blank" rel="noopener">browser with WebSerial</a>, such as Chrome or Edge.
 </p>
 
 <p class="links">
-  ▶ <a href="./settings.html">Stack-chan 設定 (BLE)</a>
-  ▶ <a href="./avatar.html">アバター プレビュー / DSL エディタ</a>
-  ▶ <a href="./avatar_dsl.html">アバター DSL 仕様</a>
-  ▶ <a href="./licenses.html">ライセンス / 帰属表示</a>
-  ▶ <a href="https://github.com/JosssphZhou/groki-bot" target="_blank" rel="noopener">GitHub リポジトリ</a>
+  ▶ <a href="./settings.html">Stack-chan settings (Bluetooth)</a>
+  ▶ <a href="./avatar.html">Avatar preview / DSL editor</a>
+  ▶ <a href="./avatar_dsl.html">Avatar DSL spec</a>
+  ▶ <a href="./licenses.html">Licenses / attribution</a>
+  ▶ <a href="https://github.com/JosssphZhou/groki-bot" target="_blank" rel="noopener">GitHub repository</a>
 </p>
 
 <fieldset>
-  <legend>1. デバイス接続 / Connect</legend>
+  <legend>1. Connect</legend>
   <div class="row">
     <label>Baud:
       <select id="selBaud">
@@ -65,7 +65,7 @@
 </fieldset>
 
 <fieldset>
-  <legend>2. リリース選択 / Select release</legend>
+  <legend>2. Select release</legend>
   <div class="row">
     <label>Version: <select id="selVersion"><option>loading…</option></select></label>
     <button id="btnReload" title="Reload release list">↻</button>
@@ -73,9 +73,9 @@
   <div class="row" style="margin-top:.3rem">
     <label>Board:
       <select id="selBoard">
-        <option value="cores3">CoreS3 + M5/Takao ベース</option>
-        <option value="atoms3r">AtomS3R + Atomic ECHO BASE (アトムニャン)</option>
-        <option value="atoms3">AtomS3 + Atomic ECHO BASE (slim、PSRAM 無し)</option>
+        <option value="cores3">CoreS3 + M5/Takao base</option>
+        <option value="atoms3r">AtomS3R + Atomic ECHO BASE (Atom Nyan)</option>
+        <option value="atoms3">AtomS3 + Atomic ECHO BASE (slim, no PSRAM)</option>
         <option value="stopwatch">M5 StopWatch (C152)</option>
       </select>
     </label>
@@ -84,7 +84,7 @@
 </fieldset>
 
 <fieldset>
-  <legend>3. 書き込み / Flash</legend>
+  <legend>3. Flash</legend>
   <div class="row">
     <label><input type="checkbox" id="chkErase"> Erase flash before write</label>
     <button id="btnFlash" disabled>Flash</button>
@@ -93,10 +93,10 @@
 </fieldset>
 
 <fieldset>
-  <legend>4. シリアルモニタ / Monitor</legend>
+  <legend>4. Serial monitor</legend>
   <p class="small" style="margin:.2rem 0 .6rem">
-    フラッシュ後にデバイスのログを確認できます。Connect/Disconnect とは別系統で、
-    Flash で使った USB ポートを再利用します(一度認可済みなら再選択不要)。
+    After flashing you can read the device log. This is separate from Connect/Disconnect
+    and reuses the USB port Flash already used (no need to pick it again once it is authorized).
   </p>
   <div class="row">
     <label>Baud:
@@ -109,7 +109,7 @@
     <button id="btnMonitorStart">Start</button>
     <button id="btnMonitorStop" disabled>Stop</button>
     <button id="btnMonitorClear">Clear</button>
-    <label><input type="checkbox" id="chkMonitorAutostart" checked> Flash 完了後に自動開始</label>
+    <label><input type="checkbox" id="chkMonitorAutostart" checked> Start automatically after Flash finishes</label>
   </div>
   <pre id="monitorLog"></pre>
 </fieldset>
@@ -165,11 +165,11 @@ const terminal = {
 };
 
 if (!('serial' in navigator)) {
-  log('WebSerial API がこのブラウザではサポートされていません。', 'warn');
+  log('WebSerial API is not supported in this browser.', 'warn');
   log('Please use Chrome / Edge / Opera on desktop.', 'warn');
 }
 if (typeof DecompressionStream === 'undefined') {
-  log('DecompressionStream API がサポートされていません (Chrome 103+ / Edge 103+ / Safari 16.4+ が必要)。', 'warn');
+  log('DecompressionStream API is not supported (Chrome 103+ / Edge 103+ / Safari 16.4+ required).', 'warn');
 }
 
 let transport = null;
@@ -291,7 +291,7 @@ function showAssetSummary() {
   } else {
     span.className = 'warn';
     span.textContent =
-      `このリリース (${rel.tag}) には ${board} 向けのファームウェアが含まれていません。別のバージョンを選んでください。`;
+      `This release (${rel.tag}) does not include firmware for ${board}. Choose another version.`;
     $('btnFlash').disabled = true;
   }
   assetInfoEl.appendChild(span);
@@ -317,7 +317,7 @@ $('btnConnect').addEventListener('click', async () => {
     const chip = await loader.main();
     chipInfoEl.textContent = `Detected: ${chip}`;
     if (!String(chip).toLowerCase().includes('esp32-s3')) {
-      log(`警告: 検出されたチップ "${chip}" は ESP32-S3 ではありません。書き込みは動作しない可能性があります。`, 'warn');
+      log(`Warning: detected chip "${chip}" is not an ESP32-S3. Writing may not work.`, 'warn');
     }
     $('btnConnect').disabled = true;
     $('btnDisconnect').disabled = false;
@@ -348,7 +348,7 @@ $('btnFlash').addEventListener('click', async () => {
   const zip = zipFor(rel, board);
   const zipUrl = zipUrlFor(rel, board);
   if (!zipUrl) {
-    log(`このリリース (${rel.tag}) には ${board} 向け firmware がありません。`, 'warn');
+    log(`This release (${rel.tag}) has no firmware for ${board}.`, 'warn');
     return;
   }
 

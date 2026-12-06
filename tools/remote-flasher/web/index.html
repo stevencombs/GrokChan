@@ -3,7 +3,7 @@
 SPDX-FileCopyrightText: 2026 Kenta IDA <fuga@fugafuga.org>
 SPDX-License-Identifier: BSL-1.0
 -->
-<html lang="ja">
+<html lang="en">
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -240,24 +240,24 @@ SPDX-License-Identifier: BSL-1.0
     <header>
         <h1>stackchan remote flasher</h1>
         <div class="badges">
-            <span id="badge-serial" class="badge"><span class="dot"></span><span>Serial: 未接続</span></span>
-            <span id="badge-ws" class="badge"><span class="dot"></span><span>WS: 未接続</span></span>
-            <span id="badge-monitor" class="badge"><span class="dot"></span><span>Monitor: 停止</span></span>
+            <span id="badge-serial" class="badge"><span class="dot"></span><span>Serial: not connected</span></span>
+            <span id="badge-ws" class="badge"><span class="dot"></span><span>WS: not connected</span></span>
+            <span id="badge-monitor" class="badge"><span class="dot"></span><span>Monitor: stopped</span></span>
         </div>
     </header>
 
     <div id="unsupported-banner" class="banner">
-        このブラウザは <strong>WebSerial API</strong> 非対応です。Chrome / Edge 系の最新版を使ってください。
+        This browser does not support the <strong>WebSerial API</strong>. Use a current Chrome or Edge.
     </div>
 
     <section>
-        <h2>設定</h2>
+        <h2>Settings</h2>
         <div class="field">
-            <label for="ws-url">サーバー WebSocket URL</label>
+            <label for="ws-url">Server WebSocket URL</label>
             <input id="ws-url" type="text" />
         </div>
         <div class="field">
-            <label for="chip">ESP チップ</label>
+            <label for="chip">ESP chip</label>
             <input id="chip" type="text" value="esp32s3" />
         </div>
         <div class="field">
@@ -269,20 +269,20 @@ SPDX-License-Identifier: BSL-1.0
             <input id="monitor-baud" type="number" value="115200" />
         </div>
         <div class="field">
-            <label for="auto-monitor">flash 後に Monitor 自動開始</label>
+            <label for="auto-monitor">Start the monitor automatically after flash</label>
             <input id="auto-monitor" type="checkbox" checked />
         </div>
     </section>
 
     <section>
-        <h2>制御</h2>
+        <h2>Controls</h2>
         <div class="buttons">
-            <button id="btn-pick-port">シリアル ポート選択</button>
-            <button id="btn-connect-ws" disabled>接続</button>
-            <button id="btn-disconnect-ws" class="danger" disabled>切断</button>
-            <button id="btn-reset" disabled>リセット</button>
-            <button id="btn-monitor-start" disabled>Monitor 開始</button>
-            <button id="btn-monitor-stop" class="danger" disabled>Monitor 停止</button>
+            <button id="btn-pick-port">Choose serial port</button>
+            <button id="btn-connect-ws" disabled>Connect</button>
+            <button id="btn-disconnect-ws" class="danger" disabled>Disconnect</button>
+            <button id="btn-reset" disabled>Reset</button>
+            <button id="btn-monitor-start" disabled>Start monitor</button>
+            <button id="btn-monitor-stop" class="danger" disabled>Stop monitor</button>
         </div>
         <div id="progress" class="progress hidden">
             <div class="label">
@@ -294,7 +294,7 @@ SPDX-License-Identifier: BSL-1.0
     </section>
 
     <section>
-        <h2>ログ</h2>
+        <h2>Log</h2>
         <div id="log" class="log"></div>
     </section>
 
@@ -438,11 +438,11 @@ SPDX-License-Identifier: BSL-1.0
                 unsupportedBanner.classList.add("show");
                 btnPickPort.disabled = true;
                 btnConnectWs.disabled = true;
-                logErr("navigator.serial が利用できません。");
+                logErr("navigator.serial is not available.");
                 return;
             }
             if (!window.EsptoolJS || !window.EsptoolJS.ESPLoader) {
-                logErr("esptool-bundle.js のロードに失敗しました。`bun run build` を実行してください。");
+                logErr("Failed to load esptool-bundle.js. Run `bun run build`.");
                 btnPickPort.disabled = true;
                 btnConnectWs.disabled = true;
                 return;
@@ -469,8 +469,8 @@ SPDX-License-Identifier: BSL-1.0
                     state.port = port;
 
                     const info = port.getInfo ? port.getInfo() : {};
-                    logInfo(`シリアルポート選択: vendor=0x${(info.usbVendorId ?? 0).toString(16)} product=0x${(info.usbProductId ?? 0).toString(16)}`);
-                    setSerialBadge("ポート選択済み", "warn");
+                    logInfo(`Serial port selected: vendor=0x${(info.usbVendorId ?? 0).toString(16)} product=0x${(info.usbProductId ?? 0).toString(16)}`);
+                    setSerialBadge("Port selected", "warn");
 
                     await syncChip();
 
@@ -478,7 +478,7 @@ SPDX-License-Identifier: BSL-1.0
                     btnReset.disabled = false;
                     btnMonitorStart.disabled = false;
                 } catch (e) {
-                    logErr(`ポート選択キャンセル / 失敗: ${e?.message ?? e}`);
+                    logErr(`Port selection cancelled or failed: ${e?.message ?? e}`);
                 }
             }
 
@@ -496,38 +496,38 @@ SPDX-License-Identifier: BSL-1.0
                         terminal: esptoolTerminal,
                         debugLogging: false,
                     });
-                    logInfo("ESPLoader main() でチップ同期中...");
+                    logInfo("Syncing the chip in ESPLoader main()...");
                     const chip = await loader.main();
                     if (chip) {
                         const normalized = String(chip).toLowerCase().replace(/[\s-]/g, "");
                         chipInput.value = normalized;
-                        logInfo(`チップ検出: ${chip} (→ ${normalized})`);
+                        logInfo(`Chip detected: ${chip} (→ ${normalized})`);
                     } else {
-                        logWarn("チップ自動判別できず。手動で指定してください。");
+                        logWarn("Could not detect the chip automatically. Set it by hand.");
                     }
                     state.loader = loader;
-                    setSerialBadge(`接続済 (${chipInput.value})`, "ok");
+                    setSerialBadge(`Connected (${chipInput.value})`, "ok");
                 } catch (e) {
-                    logErr(`チップ同期失敗: ${e?.message ?? e}`);
-                    logWarn("基板の BOOT ボタンを押しながら EN/RST を押し、もう一度 [シリアル ポート選択] を試してください。");
+                    logErr(`Chip sync failed: ${e?.message ?? e}`);
+                    logWarn("Hold BOOT, press EN/RST, then try Choose serial port again.");
                     state.loader = null;
                     state.transport = null;
-                    setSerialBadge("同期失敗", "err");
+                    setSerialBadge("Sync failed", "err");
                 }
             }
 
             async function startMonitor() {
                 if (!state.port) {
-                    logWarn("ポート未選択 — Monitor 開始できません。");
+                    logWarn("No port selected — the monitor cannot start.");
                     return;
                 }
                 if (state.monitor && state.monitor.active) {
-                    logWarn("Monitor は既に実行中です。");
+                    logWarn("The monitor is already running.");
                     return;
                 }
-                // esptool-js Transport が port を握っていたら手放す。これを
-                // しないと port.readable の getReader() が `Locked` で失敗
-                // する。
+                // Release the port if the esptool-js Transport still holds it.
+                // Otherwise port.readable getReader() fails with `Locked`.
+
                 if (state.transport && typeof state.transport.disconnect === "function") {
                     try { await state.transport.disconnect(); } catch (_) {}
                 }
@@ -544,11 +544,11 @@ SPDX-License-Identifier: BSL-1.0
                         await state.port.setSignals({ dataTerminalReady: false, requestToSend: false });
                     } catch (_) { /* some adapters reject; ignore */ }
                 } catch (e) {
-                    logErr(`Monitor 用 port open 失敗: ${e?.message ?? e}`);
+                    logErr(`Failed to open the port for the monitor: ${e?.message ?? e}`);
                     return;
                 }
-                logInfo(`Monitor 開始 baud=${baud}`);
-                setMonitorBadge(`実行中 ${baud}`, "ok");
+                logInfo(`Monitor started baud=${baud}`);
+                setMonitorBadge(`Running ${baud}`, "ok");
                 btnMonitorStart.disabled = true;
                 btnMonitorStop.disabled = false;
 
@@ -557,7 +557,7 @@ SPDX-License-Identifier: BSL-1.0
                 // Track loop completion so stopMonitor can wait for the
                 // reader lock to actually release before closing the port.
                 monitor.donePromise = runMonitorLoop(monitor).catch((e) => {
-                    logErr(`monitor ループ例外: ${e?.message ?? e}`);
+                    logErr(`Monitor loop error: ${e?.message ?? e}`);
                 });
             }
 
@@ -585,12 +585,12 @@ SPDX-License-Identifier: BSL-1.0
                         }
                     }
                 } catch (e) {
-                    if (monitor.active) logErr(`monitor 読出失敗: ${e?.message ?? e}`);
+                    if (monitor.active) logErr(`Monitor read failed: ${e?.message ?? e}`);
                 } finally {
                     try { reader.releaseLock(); } catch (_) {}
                     if (state.monitor === monitor) {
                         state.monitor = null;
-                        setMonitorBadge("停止");
+                        setMonitorBadge("Stopped");
                         btnMonitorStart.disabled = !state.port;
                         btnMonitorStop.disabled = true;
                     }
@@ -613,14 +613,14 @@ SPDX-License-Identifier: BSL-1.0
                 // flash's Transport.connect() hits "The port is already open".
                 if (state.port && (state.port.readable || state.port.writable)) {
                     try { await state.port.close(); }
-                    catch (e) { logWarn(`port.close 失敗: ${e?.message ?? e}`); }
+                    catch (e) { logWarn(`port.close failed: ${e?.message ?? e}`); }
                 }
-                logInfo("Monitor 停止");
+                logInfo("Monitor stopped");
             }
 
             async function resetBoard() {
                 if (!state.port) {
-                    logWarn("ポート未選択。");
+                    logWarn("No port selected.");
                     return;
                 }
                 try {
@@ -634,9 +634,9 @@ SPDX-License-Identifier: BSL-1.0
                     await state.port.setSignals({ dataTerminalReady: false, requestToSend: true });
                     await new Promise((r) => setTimeout(r, 100));
                     await state.port.setSignals({ dataTerminalReady: true, requestToSend: false });
-                    logInfo("リセット信号を送信しました。");
+                    logInfo("Reset signal sent.");
                 } catch (e) {
-                    logErr(`リセット失敗: ${e?.message ?? e}`);
+                    logErr(`Reset failed: ${e?.message ?? e}`);
                 }
             }
 
@@ -657,23 +657,23 @@ SPDX-License-Identifier: BSL-1.0
             function connectWs() {
                 if (state.ws) return;
                 const url = wsUrlInput.value.trim();
-                if (!url) { logErr("WS URL が空です。"); return; }
+                if (!url) { logErr("The WebSocket URL is empty."); return; }
                 state.wsUserClosed = false;
 
                 let ws;
                 try {
                     ws = new WebSocket(url);
                 } catch (e) {
-                    logErr(`WebSocket 構築失敗: ${e?.message ?? e}`);
+                    logErr(`Failed to open the WebSocket: ${e?.message ?? e}`);
                     return;
                 }
                 state.ws = ws;
                 ws.binaryType = "arraybuffer";
-                setWsBadge("接続中...", "warn");
+                setWsBadge("Connecting...", "warn");
 
                 ws.onopen = () => {
-                    logInfo(`WS 接続: ${url}`);
-                    setWsBadge("接続済", "ok");
+                    logInfo(`WebSocket connected: ${url}`);
+                    setWsBadge("Connected", "ok");
                     btnConnectWs.disabled = true;
                     btnDisconnectWs.disabled = false;
 
@@ -703,19 +703,19 @@ SPDX-License-Identifier: BSL-1.0
                     btnConnectWs.disabled = false;
                     btnDisconnectWs.disabled = true;
                     if (state.wsUserClosed) {
-                        logInfo("WS 切断 (ユーザー操作)");
-                        setWsBadge("未接続");
+                        logInfo("WebSocket closed (by you)");
+                        setWsBadge("Not connected");
                     } else {
-                        logWarn(`WS 切断 (code=${ev.code})。${RECONNECT_DELAY_MS / 1000}s 後に再接続します。`);
-                        setWsBadge("切断 / 再接続待ち", "err");
+                        logWarn(`WebSocket closed (code=${ev.code}). Reconnecting in ${RECONNECT_DELAY_MS / 1000}s.`);
+                        setWsBadge("Closed, waiting to reconnect", "err");
                         clearTimeout(state.wsReconnectTimer);
                         state.wsReconnectTimer = setTimeout(connectWs, RECONNECT_DELAY_MS);
                     }
                 };
 
                 ws.onerror = () => {
-                    logErr("WebSocket エラー");
-                    setWsBadge("エラー", "err");
+                    logErr("WebSocket error");
+                    setWsBadge("Error", "err");
                 };
             }
 
@@ -734,7 +734,7 @@ SPDX-License-Identifier: BSL-1.0
                 let msg;
                 try { msg = JSON.parse(text); }
                 catch (e) {
-                    logErr(`JSON parse 失敗: ${e?.message ?? e}`);
+                    logErr(`JSON parse failed: ${e?.message ?? e}`);
                     return;
                 }
 
@@ -751,18 +751,18 @@ SPDX-License-Identifier: BSL-1.0
                         resetBoard();
                         return;
                     case "superseded":
-                        logWarn("別の接続に取って代わられました。WS を閉じます。");
+                        logWarn("Another connection took over. Closing the WebSocket.");
                         state.wsUserClosed = true;
                         if (state.ws) state.ws.close(1000, "superseded");
                         return;
                     default:
-                        logWarn(`未知のメッセージ: type=${msg.type}`);
+                        logWarn(`Unknown message: type=${msg.type}`);
                 }
             }
 
             function beginFlashRequest(req) {
                 if (state.flashing) {
-                    wsRemoteLog("error", "既に flash 処理中です。");
+                    wsRemoteLog("error", "A flash is already in progress.");
                     wsSendJson({ type: "done", id: req.id, success: false, error: "busy" });
                     return;
                 }
@@ -772,7 +772,7 @@ SPDX-License-Identifier: BSL-1.0
                 }
                 if (!state.port) {
                     wsSendJson({ type: "done", id: req.id, success: false, error: "no serial port" });
-                    logErr(`flash_request id=${req.id} を拒否: シリアル ポート未選択`);
+                    logErr(`Rejected flash_request id=${req.id}: no serial port selected`);
                     return;
                 }
                 state.pendingFlash = {
@@ -787,7 +787,7 @@ SPDX-License-Identifier: BSL-1.0
                     readyPromise: null,
                 };
                 if (state.monitor) {
-                    logInfo("flash のため Monitor を一時停止します。");
+                    logInfo("Pausing the monitor for the flash.");
                     state.pendingFlash.readyPromise = stopMonitor();
                 }
                 logInfo(`flash_request id=${req.id} sections=${req.sections.length} chip=${req.chip ?? chipInput.value}`);
@@ -796,21 +796,21 @@ SPDX-License-Identifier: BSL-1.0
             function handleBinaryFrame(buf) {
                 const pending = state.pendingFlash;
                 if (!pending) {
-                    logWarn(`未要求のバイナリ frame (${buf.byteLength} bytes) を受信しました。`);
+                    logWarn(`Received an unexpected binary frame (${buf.byteLength} bytes).`);
                     return;
                 }
                 const slot = pending.sections[pending.received];
                 if (!slot) {
-                    logWarn("余分なバイナリ frame を受信しました。");
+                    logWarn("Received an extra binary frame.");
                     return;
                 }
                 const expected = Number(slot.meta.size);
                 if (Number.isFinite(expected) && expected !== buf.byteLength) {
-                    logWarn(`section ${pending.received} の size mismatch: req=${expected} actual=${buf.byteLength}`);
+                    logWarn(`Section ${pending.received} size mismatch: expected=${expected} actual=${buf.byteLength}`);
                 }
                 slot.data = new Uint8Array(buf);
                 pending.received += 1;
-                logInfo(`section ${pending.received}/${pending.sections.length} 受信: ${slot.meta.name ?? "?"} (${buf.byteLength} bytes)`);
+                logInfo(`Received section ${pending.received}/${pending.sections.length}: ${slot.meta.name ?? "?"} (${buf.byteLength} bytes)`);
 
                 if (pending.received === pending.sections.length) {
                     (async () => {
@@ -822,7 +822,7 @@ SPDX-License-Identifier: BSL-1.0
                         }
                         await runFlash(pending);
                     })().catch((e) => {
-                        logErr(`flash タスク例外: ${e?.message ?? e}`);
+                        logErr(`Flash task error: ${e?.message ?? e}`);
                     });
                 }
             }
@@ -838,7 +838,7 @@ SPDX-License-Identifier: BSL-1.0
                         await syncChip();
                     }
                     if (!state.loader) {
-                        throw new Error("ESPLoader が利用できません。");
+                        throw new Error("ESPLoader is not available.");
                     }
 
                     const fileArray = sections.map((s) => ({
@@ -877,12 +877,12 @@ SPDX-License-Identifier: BSL-1.0
                         calculateMD5Hash: undefined,
                     });
 
-                    updateProgress(100, "完了");
+                    updateProgress(100, "Done");
                     wsSendJson({ type: "done", id: req.id, success: true });
-                    logInfo(`flash 完了 id=${req.id}`);
+                    logInfo(`Flash finished id=${req.id}`);
                 } catch (e) {
                     const msg = e?.message ?? String(e);
-                    logErr(`flash 失敗: ${msg}`);
+                    logErr(`Flash failed: ${msg}`);
                     wsSendJson({ type: "done", id: req.id, success: false, error: msg });
                 } finally {
                     state.flashing = false;
@@ -895,15 +895,15 @@ SPDX-License-Identifier: BSL-1.0
                     // the port.
                     if (autoMonitorInput.checked) {
                         try { await startMonitor(); }
-                        catch (e) { logWarn(`auto monitor 起動失敗: ${e?.message ?? e}`); }
+                        catch (e) { logWarn(`Failed to start the monitor automatically: ${e?.message ?? e}`); }
                     } else {
                         try {
                             if (state.transport && typeof state.transport.setBaudrate === "function") {
                                 await state.transport.setBaudrate(DEFAULT_BAUD_MONITOR);
-                                logInfo(`ボーレートを ${DEFAULT_BAUD_MONITOR} に戻しました。`);
+                                logInfo(`Restored the baud rate to ${DEFAULT_BAUD_MONITOR}.`);
                             }
                         } catch (e) {
-                            logWarn(`ボーレート復帰失敗: ${e?.message ?? e}`);
+                            logWarn(`Failed to restore the baud rate: ${e?.message ?? e}`);
                         }
                     }
                 }
@@ -942,7 +942,7 @@ SPDX-License-Identifier: BSL-1.0
             btnMonitorStart.addEventListener("click", startMonitor);
             btnMonitorStop.addEventListener("click", stopMonitor);
 
-            logInfo("起動。シリアル ポートを選択してください。");
+            logInfo("Ready. Choose a serial port.");
         })();
     </script>
 </body>
