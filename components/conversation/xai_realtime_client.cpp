@@ -41,29 +41,10 @@ constexpr const char* kRealtimeHost = "api.x.ai";
 constexpr int kRealtimePort = 443;
 constexpr const char* kRealtimePath = "/v1/realtime";
 
-void arm_connect_debug_logs() {
-    // ESP_LOGD in those components exists only because the compile ceiling
-    // is DEBUG. Leave them at INFO after the second attempt so the serial
-    // log is not stuck at DEBUG forever.
-    static int attempts = 0;
-    const esp_log_level_t level = attempts < 2 ? ESP_LOG_DEBUG : ESP_LOG_INFO;
-    esp_log_level_set("esp-tls", level);
-    esp_log_level_set("esp-tls-mbedtls", level);
-    esp_log_level_set("transport_base", level);
-    esp_log_level_set("transport_ws", level);
-    esp_log_level_set("websocket_client", level);
-    if (attempts < 2) {
-        ESP_LOGI(kTag, "connect attempt %d: debug logs on for esp-tls, transport_ws, websocket_client",
-                 attempts + 1);
-#if CONFIG_LOG_MAXIMUM_LEVEL < 4
-        ESP_LOGW(kTag,
-                 "esp-tls DEBUG is compiled out (maximum level %d). Remove the build sdkconfig so "
-                 "sdkconfig.defaults can raise the ceiling, then rebuild.",
-                 CONFIG_LOG_MAXIMUM_LEVEL);
-#endif
-    }
-    ++attempts;
-}
+// Cloudflare's HTTP 101 headers for api.x.ai exceed the old 1024-byte
+// transport buffer. The build refuses to compile a smaller one.
+static_assert(CONFIG_WS_BUFFER_SIZE >= 4096,
+              "CONFIG_WS_BUFFER_SIZE must be >= 4096. If this persists, delete build-*/sdkconfig and reconfigure.");
 
 bool model_is_public(std::string_view model) {
     if (model.empty() || model.size() > 64) {
@@ -184,7 +165,6 @@ public:
         json_scratch_.assign(b64_cap + 128, '\0');
 
         const std::string uri = std::string{kRealtimeUriPrefix} + config_.model;
-        arm_connect_debug_logs();
         time_t wall = 0;
         time(&wall);
         // Host, port, and path are fixed. The query is only the model name;
@@ -210,6 +190,10 @@ public:
         esp_websocket_client_config_t cfg{};
         cfg.uri = uri.c_str();
         cfg.crt_bundle_attach = esp_crt_bundle_attach;
+        // Post-upgrade frame buffer (µ-law audio), not the HTTP 101 buffer.
+        // CONFIG_WS_BUFFER_SIZE (4096) is the upgrade header buffer inside
+        // transport_ws. Two buffers of this size are allocated by the client;
+        // anything above SPIRAM_MALLOC_ALWAYSINTERNAL is served from PSRAM.
         cfg.buffer_size = 8192;
         cfg.task_stack = 6144;
         cfg.task_prio = 5;
@@ -484,6 +468,7 @@ private:
             audio_tx_queue_ = nullptr;
         }
 
+        session_update_waiting_.store(false, std::memory_order_relaxed);
         if (client_ != nullptr) {
             esp_websocket_client_stop(client_);
             esp_websocket_client_destroy(client_);
@@ -618,7 +603,8 @@ private:
         switch (event_id) {
         case WEBSOCKET_EVENT_CONNECTED:
             ESP_LOGI(kTag, "WEBSOCKET_EVENT_CONNECTED");
-            send_session_update();
+            session_update_waiting_.store(false, std::memory_order_relaxed);
+            send_session_update_now();
             break;
         case WEBSOCKET_EVENT_DATA:
             on_websocket_data(data);
@@ -642,6 +628,14 @@ private:
             emit_error(ConversationError::NotConnected, "websocket disconnected");
             break;
         case WEBSOCKET_EVENT_ERROR:
+            if (data != nullptr && data->data_ptr != nullptr &&
+                std::strstr(data->data_ptr, "Header size exceeded") != nullptr) {
+                // transport_ws stops reading once the upgrade buffer is full,
+                // so this is the byte count it actually held, not a length
+                // the server reported.
+                ESP_LOGE(kTag, "upgrade response header filled %d bytes without the terminator (buffer %d)",
+                         CONFIG_WS_BUFFER_SIZE - 1, CONFIG_WS_BUFFER_SIZE);
+            }
             ESP_LOGE(kTag, "WEBSOCKET_EVENT_ERROR");
             set_state(ConversationState::Error);
             emit_error(ConversationError::TransportInit, "websocket error");
@@ -715,6 +709,22 @@ private:
     // ---- outbound: session.update -----------------------------------------
 
     void send_session_update() {
+        // client_ exists as soon as start() returns, which is before the
+        // handshake. Sending then logs "Websocket client is not connected".
+        // Hold the latest config and send it from WEBSOCKET_EVENT_CONNECTED.
+        if (client_ == nullptr || !esp_websocket_client_is_connected(client_)) {
+            if (!session_update_waiting_.exchange(true, std::memory_order_relaxed)) {
+                ESP_LOGI(kTag, "session.update queued until the websocket is connected");
+            }
+            if (client_ == nullptr || !esp_websocket_client_is_connected(client_)) {
+                return;
+            }
+        }
+        session_update_waiting_.store(false, std::memory_order_relaxed);
+        send_session_update_now();
+    }
+
+    void send_session_update_now() {
         // xAI Speech-to-Speech session.update. The model is already on the
         // WebSocket URL. web_search runs on xAI's servers. Local function
         // tools (face, head) still come back to this device.
@@ -961,6 +971,7 @@ private:
     std::mutex send_mutex_;
 
     bool session_updated_{false};
+    std::atomic<bool> session_update_waiting_{false};
     // TEMP: per-chunk sequence counter for the push_audio diagnostic log.
     std::uint32_t audio_seq_{0};
     bool pending_tool_call_{false};

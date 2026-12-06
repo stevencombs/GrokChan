@@ -15,13 +15,16 @@ CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 # their CMakeLists / the project CMakeLists to keep the 30 fps loop fast.
 CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 
-# Logging. Runtime level stays INFO. The ceiling has to be above the default
-# or ESP_LOGD is compiled out and esp_log_level_set(DEBUG) does nothing.
-# The xAI client raises esp-tls / transport_ws / websocket_client to DEBUG
-# for the first two connect attempts only.
+# Logging.
 CONFIG_LOG_DEFAULT_LEVEL_INFO=y
-# CONFIG_LOG_MAXIMUM_EQUALS_DEFAULT is not set
-CONFIG_LOG_MAXIMUM_LEVEL_DEBUG=y
+
+# HTTP 101 upgrade buffer inside esp-tls's websocket transport. Cloudflare's
+# response headers for api.x.ai no longer fit in the 1024 default, so connect
+# fails with "Header size exceeded buffer size" before any WebSocket frame.
+# This is not the client's frame buffer (that is buffer_size on the xAI
+# client). CMakeLists.txt raises an existing build sdkconfig to this value;
+# sdkconfig.defaults alone does not override a value already saved.
+CONFIG_WS_BUFFER_SIZE=4096
 
 # Main task (runs app_main → demo_loop forever, incl. jtts babble synthesis).
 # Measured peak use is ~3.9 KiB (diag_stack_hwm 2026-06-12: HWM=8432 of
