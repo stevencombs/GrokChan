@@ -64,6 +64,54 @@ void mouth_open(RichCanvas& c) {
     c.fillRoundRect(128, 148, 64, 20, 9, bg(c));
 }
 
+// Droopy lids and a frown. Same yellows and corner radius as the icon smile.
+void eyes_sad(RichCanvas& c) {
+    const auto col = eye(c);
+    c.fillRoundRect(76, 88, 36, 22, 5, col);
+    c.fillRoundRect(208, 88, 36, 22, 5, col);
+}
+
+void mouth_sad(RichCanvas& c) {
+    const auto col = mouth(c);
+    c.fillRoundRect(133, 140, 54, 10, 2, col);
+    c.fillRoundRect(121, 152, 12, 10, 2, col);
+    c.fillRoundRect(187, 152, 12, 10, 2, col);
+}
+
+void eyes_angry(RichCanvas& c) {
+    const auto col = eye(c);
+    c.fillRoundRect(76, 78, 36, 12, 3, col);
+    c.fillRoundRect(208, 86, 36, 12, 3, col);
+}
+
+void mouth_angry(RichCanvas& c) {
+    c.fillRoundRect(140, 150, 40, 8, 2, mouth(c));
+}
+
+void eyes_surprised(RichCanvas& c) {
+    const auto col = eye(c);
+    c.fillRoundRect(74, 66, 40, 46, 16, col);
+    c.fillRoundRect(206, 66, 40, 46, 16, col);
+}
+
+void mouth_surprised(RichCanvas& c) {
+    c.fillRoundRect(138, 140, 44, 32, 14, mouth(c));
+    c.fillRoundRect(148, 148, 24, 16, 8, bg(c));
+}
+
+void eyes_doubt(RichCanvas& c) {
+    const auto col = eye(c);
+    c.fillRoundRect(76, 74, 36, 39, 5, col);
+    c.fillRoundRect(214, 68, 28, 26, 8, col);
+}
+
+void mouth_doubt(RichCanvas& c) {
+    const auto col = mouth(c);
+    c.fillRoundRect(121, 150, 12, 10, 2, col);
+    c.fillRoundRect(187, 136, 12, 10, 2, col);
+    c.fillRoundRect(133, 150, 54, 8, 2, col);
+}
+
 } // namespace
 
 void draw_bezel(avatar::RichCanvas& canvas) {
@@ -106,6 +154,22 @@ void draw_visor(avatar::RichCanvas& canvas, Pose pose) {
     case Pose::Sleepy:
         eyes_lid(canvas, 90, 10, 5);
         smile_sleepy(canvas);
+        break;
+    case Pose::Sad:
+        eyes_sad(canvas);
+        mouth_sad(canvas);
+        break;
+    case Pose::Angry:
+        eyes_angry(canvas);
+        mouth_angry(canvas);
+        break;
+    case Pose::Surprised:
+        eyes_surprised(canvas);
+        mouth_surprised(canvas);
+        break;
+    case Pose::Doubt:
+        eyes_doubt(canvas);
+        mouth_doubt(canvas);
         break;
     case Pose::Neutral:
     case Pose::TalkClosed:

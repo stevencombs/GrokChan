@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BSL-1.0
 
 #include "conversation_task.hpp"
+#include "wifi_sta.hpp"
 
 #include <algorithm>
 #include <array>
@@ -36,7 +37,6 @@
 #include "conversation/xiaozhi_client.hpp"
 #include "led_runtime.hpp"
 #include "utf8.hpp"
-#include "wifi_sta.hpp"
 
 #include <jtts/jtts.hpp>
 
@@ -122,7 +122,10 @@ const char* kInstructions =
 conv::ToolDefinition make_set_expression_tool() {
     return conv::ToolDefinition{
         .name = "set_expression",
-        .description = "Change Groki's facial expression. Use it to show emotion.",
+        .description = "Change the robot's face. Call it when the user asks for a look or an emotion. "
+                       "expression must be one of: neutral, happy, sad, angry, doubt, confused, surprised, sleepy, "
+                       "listening, thinking, excited, curious, dizzy, affection, bored. "
+                       "The face holds for a few seconds, then returns to neutral.",
         .parameters_json = R"({"type":"object","properties":{"expression":{"type":"string",)"
                            R"("enum":["neutral","idle","happy","sad","angry","doubt","sleepy",)"
                            R"("listening","thinking","excited","curious","confused",)"
@@ -298,7 +301,9 @@ public:
         } else if (provider_ == config::Provider::XiaoZhi) {
             client_ = std::make_unique<conv::XiaoZhiClient>(xiaozhi_url_, xiaozhi_token_);
         } else if (provider_ == config::Provider::Xai) {
-            client_ = std::make_unique<conv::XaiRealtimeClient>(api_key_);
+            auto xai = std::make_unique<conv::XaiRealtimeClient>(api_key_);
+            xai_ = xai.get();
+            client_ = std::move(xai);
         } else {
             client_ = std::make_unique<conv::OpenAiRealtimeClient>(api_key_);
         }
@@ -345,6 +350,7 @@ public:
                 // session-ready event; outer loop will drain_events()
                 // and the existing handler progresses us to Listening.
             }
+            maybe_refresh_clock();
             drain_events();
             service_state();
         }
@@ -387,6 +393,48 @@ private:
 
     // ---- session lifecycle -------------------------------------------------
 
+    std::string xai_instructions() const {
+        std::string text = "You are retro bot, a small desktop robot. "
+                           "You are friendly and you keep every reply short enough to say aloud. "
+                           "Always speak English. Never speak Chinese or Japanese. "
+                           "Speak the answer yourself. A tool call does not replace speaking. "
+                           "You look up weather, news, and other facts with web search on this robot. "
+                           "Stay quiet until the user says retro bot or taps your screen. "
+                           "Do not introduce yourself. Never say your name unless they ask who you are. "
+                           "A wake phrase or a screen tap is not a question. Wait for what they want, then answer. "
+                           "After they start a conversation, keep talking with them until they tap the screen again. "
+                           "When the user asks to change the volume, call set_volume, then say the new level. "
+                           "When the user asks you to look a certain way, call set_expression. "
+                           "The names are neutral, happy, sad, angry, doubt, confused, surprised, and sleepy. "
+                           "The face holds for a few seconds, then returns to neutral. ";
+        if (!system_prompt_.empty()) {
+            text = system_prompt_ + " Always speak English. Never speak Chinese. " +
+                   "When the user asks you to look a certain way, call set_expression "
+                   "(neutral, happy, sad, angry, doubt, confused, surprised, sleepy). ";
+        }
+        text += eastern_clock_sentence();
+        return text;
+    }
+
+    void maybe_refresh_clock() {
+        if (xai_ == nullptr || local_ == Local::Yielded) {
+            return;
+        }
+        const std::uint32_t now = now_ms();
+        if (last_clock_check_ms_ != 0 && static_cast<std::uint32_t>(now - last_clock_check_ms_) < 15000) {
+            return;
+        }
+        last_clock_check_ms_ = now;
+        const std::string key = eastern_clock_key();
+        if (key == last_clock_key_) {
+            return;
+        }
+        last_clock_key_ = key;
+        const std::string sentence = eastern_clock_sentence();
+        ESP_LOGI(kTag, "session clock: %s", sentence.c_str());
+        xai_->update_instructions(xai_instructions());
+    }
+
     bool connect() {
         conv::ConversationConfig cfg{};
         // User-set system prompt (over Wi-Fi) wins; empty falls back to the
@@ -406,20 +454,8 @@ private:
             cfg.voice = "eve";
             // English only. The shared persona tells the model to follow the
             // user's language, which was coming back as Chinese on this robot.
-            cfg.instructions =
-                "You are retro bot, a small desktop robot. "
-                "You are friendly and you keep every reply short enough to say aloud. "
-                "Always speak English. Never speak Chinese or Japanese. "
-                "Speak the answer yourself. A tool call does not replace speaking. "
-                "You look up weather, news, and other facts with web search on this robot. "
-                "Stay quiet until the user says retro bot or taps your screen. "
-                "Do not introduce yourself. Never say your name unless they ask who you are. "
-                "A wake phrase or a screen tap is not a question. Wait for what they want, then answer. "
-                "After they start a conversation, keep talking with them until they tap the screen again. "
-                "When the user asks to change the volume, call set_volume, then say the new level.";
-            if (!system_prompt_.empty()) {
-                cfg.instructions = system_prompt_ + " Always speak English. Never speak Chinese.";
-            }
+            cfg.instructions = xai_instructions();
+            last_clock_key_ = eastern_clock_key();
         } else {
             cfg.model = CONFIG_STACKCHAN_OPENAI_REALTIME_MODEL;
             cfg.voice = CONFIG_STACKCHAN_OPENAI_VOICE;
@@ -1407,6 +1443,9 @@ private:
         if (expr) {
             state_.face.expression.store(static_cast<int>(*expr), std::memory_order_relaxed);
             state_.note_face_activity();
+#if CONFIG_GROKCHAN_DIAG
+            ESP_LOGI(kTag, "set_expression %s (%d)", name, static_cast<int>(*expr));
+#endif
             result = R"({"ok":true})";
         } else {
             result = R"({"ok":false,"error":"unknown expression"})";
@@ -1690,6 +1729,9 @@ private:
     conv::HeadCommandQueue head_commands_;
     conv::ConversationConfig config_{};
     std::unique_ptr<conv::ConversationService> client_;
+    conv::XaiRealtimeClient* xai_{nullptr};
+    std::string last_clock_key_;
+    std::uint32_t last_clock_check_ms_{0};
     QueueHandle_t event_queue_{nullptr};
 
     // Per-provider audio rates set in the constructor.

@@ -336,6 +336,13 @@ public:
         return tx_evicted_total_.load(std::memory_order_relaxed);
     }
 
+    void update_instructions(std::string instructions) {
+        config_.instructions = std::move(instructions);
+        if (client_ != nullptr) {
+            send_session_update();
+        }
+    }
+
 private:
     // ---- lifecycle ---------------------------------------------------------
 
@@ -644,8 +651,8 @@ private:
         cJSON_AddStringToObject(search, "type", "web_search");
         cJSON* location = cJSON_AddObjectToObject(search, "location");
         cJSON_AddStringToObject(location, "country", "US");
-        cJSON_AddStringToObject(location, "region", "Indiana");
-        cJSON_AddStringToObject(location, "timezone", "America/Indiana/Indianapolis");
+        cJSON_AddStringToObject(location, "region", "Eastern");
+        cJSON_AddStringToObject(location, "timezone", "America/New_York");
         cJSON_AddItemToArray(tools, search);
         for (const auto& tool : config_.tools) {
             cJSON* t = cJSON_CreateObject();
@@ -666,6 +673,9 @@ private:
         cJSON_Delete(root);
         ESP_LOGI(kTag, "session.update sent (%u local tools + web_search)",
                  static_cast<unsigned>(config_.tools.size()));
+        for (const auto& tool : config_.tools) {
+            ESP_LOGI(kTag, "session.update local tool: %s", tool.name.c_str());
+        }
     }
 
     // ---- inbound: server event dispatch -----------------------------------
@@ -893,6 +903,10 @@ std::uint32_t XaiRealtimeClient::tx_evicted_chunks() const {
 
 tl::expected<void, ConversationError> XaiRealtimeClient::start(const ConversationConfig& config) {
     return impl_->start(config);
+}
+
+void XaiRealtimeClient::update_instructions(std::string instructions) {
+    impl_->update_instructions(std::move(instructions));
 }
 
 void XaiRealtimeClient::stop() {

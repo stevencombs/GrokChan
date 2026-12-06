@@ -245,18 +245,22 @@ void render_task_entry(void* arg) {
             avatar.request_full_repaint();
         }
 
-        // Mood falls back automatically (the resting state is the idle face): the mood written by
-        // BtnB / shaking / MCP / the LLM persists, so a leftover test value would hold the face forever.
-        // After 45 s without a new write it falls back to Neutral; during a conversation the LLM keeps
-        // changing the mood, which refreshes the timestamp. Idle decay (bored after 2 min, sleepy after
-        // 5 min) takes over after the fallback as usual.
+        // Mood falls back automatically. The framed face holds a requested
+        // look for a few seconds. Other panels keep the longer avatar hold.
+        const bool framed = canvas_w == 320 && canvas_h == 240 && !args.circular_display;
         std::int32_t mood = args.state->face.expression.load(std::memory_order_relaxed);
         static std::uint32_t mood_set_ms = 0;
-        constexpr std::uint32_t kMoodAutoClearMs = 45'000;
+        const std::uint32_t mood_hold_ms = framed ? framed_face::kExpressionHoldMs : 45'000;
         if (mood != last_mood) {
             mood_set_ms = now_ms;
-        } else if (mood != 0 && now_ms - mood_set_ms >= kMoodAutoClearMs) {
+#if CONFIG_GROKCHAN_DIAG
+            ESP_LOGI(kTag, "expression %d -> %d (hold %u ms)", last_mood, mood, static_cast<unsigned>(mood_hold_ms));
+#endif
+        } else if (mood != 0 && now_ms - mood_set_ms >= mood_hold_ms) {
             args.state->face.expression.store(0, std::memory_order_relaxed);
+#if CONFIG_GROKCHAN_DIAG
+            ESP_LOGI(kTag, "expression %d hold ended, back to neutral", mood);
+#endif
             mood = 0;
         }
         if (mood != last_mood) {
@@ -310,15 +314,18 @@ void render_task_entry(void* arg) {
         // CoreS3 320×240 gets the retro bezel face. Other panels keep the
         // avatar VM. The PSRAM framebuffer is cleared every frame, so the
         // bezel is painted again with the visor; one sprite push, no flicker.
-        const bool framed = canvas_w == 320 && canvas_h == 240 && !args.circular_display;
         const bool talking = static_cast<avatar::VoiceState>(voice) == avatar::VoiceState::Speaking;
         bool dance_happy = false;
         if ((overlay_cmd & app::SharedState::kOverlayValidBit) != 0) {
             const auto expr = static_cast<avatar::Expression>((overlay_cmd >> 15) & 0xFF);
             dance_happy = expr == avatar::Expression::Happy;
         }
+        framed_face::Mood face_mood = framed_face::mood_from_expression(mood);
+        if (face_mood == framed_face::Mood::None && dance_happy) {
+            face_mood = framed_face::Mood::Happy;
+        }
         static framed_face::Clock face_clock;
-        const auto pose = face_clock.update(now_ms, mouth_open, talking, dance_happy, activity_edge);
+        const auto pose = face_clock.update(now_ms, mouth_open, talking, face_mood, activity_edge);
 
         if (framed) {
             canvas.begin_frame(canvas.color565(0, 0, 0));

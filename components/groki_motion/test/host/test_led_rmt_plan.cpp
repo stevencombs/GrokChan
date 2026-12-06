@@ -7,36 +7,32 @@
 #include <cstddef>
 #include <cstdint>
 
-using stackchan::board::kNekomimiDmaBytes;
-using stackchan::board::kNekomimiDmaSymbols;
 using stackchan::board::kNekomimiFrameSymbols;
+using stackchan::board::kNekomimiRmtSymbols;
 using stackchan::board::plan_nekomimi_rmt;
-using stackchan::board::rmt_symbols_cover_right_ear;
+using stackchan::board::rmt_dma_node_holds_clean_frame;
 
 int main() {
-    // A 512-symbol DMA block is what the previous firmware logged
-    // ("symbols=512 dma=1"). The driver still ping-pongs at 256 symbols,
-    // which is short of one 18-LED frame, so the right ear never latches.
-    CHECK(!rmt_symbols_cover_right_ear(512));
-    CHECK(!rmt_symbols_cover_right_ear(192));
-    CHECK(!rmt_symbols_cover_right_ear(48));
+    // 512 symbols: first DMA node is 256 bits, about 10 LEDs. The left ear
+    // can light and the right ear never sees a frame.
+    CHECK(!rmt_dma_node_holds_clean_frame(512));
+    CHECK(!rmt_dma_node_holds_clean_frame(192));
+    CHECK(!rmt_dma_node_holds_clean_frame(48));
+    // 1024 symbols: the frame fits in the first node and the rest of that
+    // node is zero-duration padding, so the strip does not latch at all.
+    CHECK(!rmt_dma_node_holds_clean_frame(1024));
     CHECK(kNekomimiFrameSymbols >= 18 * 24);
-    CHECK(rmt_symbols_cover_right_ear(kNekomimiDmaSymbols));
-    CHECK(kNekomimiDmaSymbols == 1024);
 
-    const auto leftover = plan_nekomimi_rmt(13 * 1024);
-    CHECK(leftover.transmits_right_ear);
-    CHECK(leftover.dma);
-    CHECK(leftover.symbols == 1024);
+    const auto plan = plan_nekomimi_rmt(13 * 1024);
+    CHECK(plan.transmits_right_ear);
+    CHECK(!plan.dma);
+    CHECK(plan.symbols == kNekomimiRmtSymbols);
+    CHECK(plan.symbols == 64);
 
     const auto plenty = plan_nekomimi_rmt(20 * 1024);
     CHECK(plenty.transmits_right_ear);
-    CHECK(plenty.symbols == 1024);
-
-    const auto short_block = plan_nekomimi_rmt(kNekomimiDmaBytes - 1);
-    CHECK(!short_block.transmits_right_ear);
-    CHECK(short_block.symbols == 0);
-    CHECK(!short_block.dma);
+    CHECK(!plenty.dma);
+    CHECK(plenty.symbols == 64);
 
     return motiontest::finish("led_rmt_plan");
 }

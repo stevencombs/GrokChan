@@ -37,24 +37,31 @@ tl::expected<void, Error> NekomimiLedStrip::begin() {
     led_strip_config_t strip_cfg{};
     strip_cfg.strip_gpio_num = data_gpio_;
     strip_cfg.max_leds = static_cast<std::uint32_t>(kCount);
-    strip_cfg.led_model = LED_MODEL_WS2812;
+    // washishi/m5stack-avatar-mic-nekomimi_led drives this board as
+    // FastLED.addLeds<SK6812, LED_GPIO, GRB>. WS2812 T1H (900 ns in
+    // espressif/led_strip) is outside the SK6812 window.
+    strip_cfg.led_model = LED_MODEL_SK6812;
     // WS2812 wire order is GRB; the driver writes set_pixel(r,g,b) for us so
     // we don't have to swizzle ourselves — keep the local buf_ in GRB order
     // only to size the array, not for ordering.
     strip_cfg.color_component_format = LED_STRIP_COLOR_COMPONENT_FMT_GRB;
     strip_cfg.flags.invert_out = 0;
 
-    // ESP-IDF splits this block across two DMA ping-pong nodes and clocks
-    // the first node out before the second is filled. 512 symbols is only
-    // 256 per node, which ends during the right ear; the gap is a WS2812
-    // reset, so pixels 9..17 stay dark even though the log says dma=1.
-    // Ask for 1024 so each node holds the whole 18-LED frame.
+    // One chain, GPIO from the constructor (CoreS3 Port B is GPIO9).
+    // washishi/nekomimi_led: 18 SK6812s, not a second RMT channel and not
+    // an expander pin. Their sample names indices 0-8 the right ear and
+    // 9-17 the left ear. This firmware keeps 0-8 as the power-light ear
+    // (the one earlier builds lit) and 9-17 as the talk ear; the boot
+    // walk logs every index so a photo can settle the labels.
+    //
+    // Do not use DMA. ESP-IDF clocks each ping-pong node at its full size.
+    // 512 symbols lit only the first ear. 1024 symbols zero-padded the
+    // frame and left both ears dark (b78d027).
     const std::size_t dma_largest = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
     const NekomimiRmtPlan plan = plan_nekomimi_rmt(dma_largest);
-    ESP_LOGI(kTag, "dma largest=%u need=%u", static_cast<unsigned>(dma_largest),
-             static_cast<unsigned>(kNekomimiDmaBytes));
-    if (!plan.transmits_right_ear) {
-        ESP_LOGE(kTag, "no full-frame DMA buffer; leaving the strip dark so the right ear is not dropped");
+    if (!plan.transmits_right_ear || plan.dma) {
+        ESP_LOGE(kTag, "RMT plan would drop an ear (symbols=%u dma=%d)", static_cast<unsigned>(plan.symbols),
+                 plan.dma ? 1 : 0);
         return tl::unexpected{Error::LedStripIo};
     }
 
@@ -62,15 +69,16 @@ tl::expected<void, Error> NekomimiLedStrip::begin() {
     rmt_cfg.clk_src = RMT_CLK_SRC_DEFAULT;
     rmt_cfg.resolution_hz = kRmtResolutionHz;
     rmt_cfg.mem_block_symbols = plan.symbols;
-    rmt_cfg.flags.with_dma = 1;
+    rmt_cfg.flags.with_dma = 0;
     const esp_err_t err = led_strip_new_rmt_device(&strip_cfg, &rmt_cfg, &handle_);
     if (err != ESP_OK || handle_ == nullptr) {
         handle_ = nullptr;
-        ESP_LOGE(kTag, "full-frame DMA symbols=%u failed: %s", static_cast<unsigned>(plan.symbols),
+        ESP_LOGE(kTag, "SK6812 RMT symbols=%u dma=0 failed: %s", static_cast<unsigned>(plan.symbols),
                  esp_err_to_name(err));
         return tl::unexpected{Error::LedStripIo};
     }
-    ESP_LOGI(kTag, "strip up: symbols=%u dma=1 (right ear included)", static_cast<unsigned>(plan.symbols));
+    ESP_LOGI(kTag, "strip up: model=SK6812 symbols=%u dma=0 gpio=%d count=%u (non-DMA, no zero pad)",
+             static_cast<unsigned>(plan.symbols), data_gpio_, static_cast<unsigned>(kCount));
     clear();
     return show();
 }

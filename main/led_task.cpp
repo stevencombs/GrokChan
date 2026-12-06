@@ -106,9 +106,20 @@ void led_task_entry(void* arg) {
     // the bot is speaking. A 2-LED strip uses index 1 for that ear.
     const std::size_t right = n < 2 ? n : n / 2;
 #if CONFIG_GROKCHAN_DIAG
-    // Wiring check, before the animation loop. Left red, then right blue.
+    // Wiring check, before the animation loop. Left red, then right blue,
+    // then one pixel at a time so a photo shows which index is which ear.
     diag_hold(strip, n, 0, 9, 255, 0, 0, "left ear");
     diag_hold(strip, n, 9, 18, 0, 0, 255, "right ear");
+    for (std::size_t i = 0; i < n; ++i) {
+        for (std::size_t j = 0; j < n; ++j) {
+            strip.set(j, 0, 0, 0);
+        }
+        strip.set(i, 0, 180, 0);
+        (void)strip.show();
+        ESP_LOGI(kTag, "diag walk: pixel %u/%u rgb=0,180,0 for 150 ms", static_cast<unsigned>(i),
+                 static_cast<unsigned>(n));
+        vTaskDelay(pdMS_TO_TICKS(150));
+    }
     for (std::size_t i = 0; i < n; ++i) {
         strip.set(i, 0, 0, 0);
     }
@@ -142,13 +153,14 @@ void led_task_entry(void* arg) {
         if (talking != was_talking) {
             if (talking && fx == groki_motion::DanceLed::None) {
                 const std::uint8_t talk_gain_now = bright < 64 ? 64 : bright;
-                ESP_LOGI(kTag,
-                         "speaking LEDs start: pixels %u-%u rgb=%u,%u,%u gain=%u (voice Speaking, not a dance)",
-                         static_cast<unsigned>(right), static_cast<unsigned>(n - 1), scale8(talk_r, talk_gain_now),
-                         scale8(talk_g, talk_gain_now), scale8(talk_b, talk_gain_now), talk_gain_now);
+                ESP_LOGI(
+                    kTag,
+                    "speaking LEDs start: pixels %u-%u rgb=%u,%u,%u gain=%u power=%u (voice Speaking, not a dance)",
+                    static_cast<unsigned>(right), static_cast<unsigned>(n - 1), scale8(talk_r, talk_gain_now),
+                    scale8(talk_g, talk_gain_now), scale8(talk_b, talk_gain_now), talk_gain_now, bright);
             } else if (talking) {
-                ESP_LOGI(kTag, "speaking LEDs held: dance fx=%u owns the strip, pixels 0-%u",
-                         static_cast<unsigned>(fx), static_cast<unsigned>(n - 1));
+                ESP_LOGI(kTag, "speaking LEDs held: dance fx=%u owns the strip, pixels 0-%u", static_cast<unsigned>(fx),
+                         static_cast<unsigned>(n - 1));
             } else {
                 ESP_LOGI(kTag, "speaking LEDs stop: pixels %u-%u cleared", static_cast<unsigned>(right),
                          static_cast<unsigned>(n - 1));
@@ -177,8 +189,7 @@ void led_task_entry(void* arg) {
         } else {
             paint(strip, 0, right, scale8(255, bright), scale8(255, bright), scale8(220, bright));
             if (talking) {
-                paint(strip, right, n, scale8(talk_r, talk_gain), scale8(talk_g, talk_gain),
-                      scale8(talk_b, talk_gain));
+                paint(strip, right, n, scale8(talk_r, talk_gain), scale8(talk_g, talk_gain), scale8(talk_b, talk_gain));
             } else {
                 paint(strip, right, n, 0, 0, 0);
             }
@@ -187,7 +198,9 @@ void led_task_entry(void* arg) {
         {
             DiagSpan refresh{DiagOwner::Led, DiagStage::LedRefreshEnter, DiagStage::LedRefreshExit, "led_refresh",
                              true};
-            (void)strip.show();
+            if (const auto shown = strip.show(); !shown) {
+                ESP_LOGW(kTag, "strip refresh failed");
+            }
         }
         vTaskDelayUntil(&last_wake, kPeriodTicks);
     }

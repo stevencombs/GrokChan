@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstddef>
+#include <string>
 
 #include <config_service/config_service.hpp>
 
@@ -15,6 +16,24 @@ namespace stackchan::app {
 //
 // Returns as soon as the driver is started — connection happens asynchronously.
 void wifi_start(const config::DeviceConfig& cfg);
+
+// US Eastern, with DST. POSIX: EST is 5 hours behind UTC. EDT starts the
+// second Sunday in March and ends the first Sunday in November.
+inline constexpr const char* kEasternTz = "EST5EDT,M3.2.0,M11.1.0";
+
+// setenv + tzset. Call before reading local time and again after SNTP.
+void apply_eastern_tz() noexcept;
+
+// True only after SNTP has set the clock. The RTC alone is not enough:
+// M5.begin reads it as UTC.
+bool eastern_clock_synced() noexcept;
+
+// One sentence for the model. Until SNTP lands it says not to guess the day.
+std::string eastern_clock_sentence();
+
+// "unsynced", or YYYY-MM-DD once SNTP has landed. Session updates key off this
+// so the model is not rewritten every minute.
+std::string eastern_clock_key();
 
 // True once Wi-Fi has an IP address. Becomes false again on disconnect.
 bool wifi_is_connected();
@@ -39,8 +58,6 @@ bool wifi_ap_active();
 
 // AP join info for the on-device QR screen. Returns false if the AP isn't up
 // or the buffers are too small.
-bool wifi_ap_info(char* ssid, std::size_t ssid_cap,
-                  char* password, std::size_t pw_cap,
-                  char* ip, std::size_t ip_cap);
+bool wifi_ap_info(char* ssid, std::size_t ssid_cap, char* password, std::size_t pw_cap, char* ip, std::size_t ip_cap);
 
 } // namespace stackchan::app
