@@ -29,6 +29,7 @@
 #include "conversation/head_command.hpp"
 #include "conversation/metrics.hpp"
 #include "conversation/openai_realtime_client.hpp"
+#include "conversation/xai_realtime_client.hpp"
 #include "conversation/xiaozhi_client.hpp"
 #include "led_runtime.hpp"
 #include "utf8.hpp"
@@ -284,6 +285,8 @@ public:
             client_ = std::make_unique<conv::GeminiLiveClient>(api_key_);
         } else if (provider_ == config::Provider::XiaoZhi) {
             client_ = std::make_unique<conv::XiaoZhiClient>(xiaozhi_url_, xiaozhi_token_);
+        } else if (provider_ == config::Provider::Xai) {
+            client_ = std::make_unique<conv::XaiRealtimeClient>(api_key_);
         } else {
             client_ = std::make_unique<conv::OpenAiRealtimeClient>(api_key_);
         }
@@ -390,6 +393,14 @@ private:
             // preview is what's actually live on the Developer API right now.
             cfg.model = "gemini-2.5-flash-native-audio-preview-12-2025";
             cfg.voice = "Aoede"; // pre-built voice name; OK to leave empty
+        } else if (provider_ == config::Provider::Xai) {
+            cfg.model = "grok-voice-latest";
+            cfg.voice = "eve";
+            cfg.instructions +=
+                " Your name is retro bot."
+                " You look up weather, news, and other facts with web search, on this robot, "
+                "with no computer in between. Keep the answer short enough to say aloud."
+                " When the user taps your screen, greet them in one short sentence and listen.";
         } else {
             cfg.model = CONFIG_STACKCHAN_OPENAI_REALTIME_MODEL;
             cfg.voice = CONFIG_STACKCHAN_OPENAI_VOICE;
@@ -620,8 +631,37 @@ private:
         state_.conv.status.store(cs, std::memory_order_relaxed);
     }
 
+    // A face tap asks the assistant to speak. While a reply is already in
+    // flight, stop it first so the greeting is the new turn. Taps that
+    // arrive before the session is up stay latched.
+    void maybe_screen_wake()
+    {
+        if (!state_.screen_wake_request.load(std::memory_order_relaxed)) return;
+        if (local_ != Local::Listening && local_ != Local::Thinking && local_ != Local::Speaking) {
+            return;
+        }
+        const std::uint32_t now = now_ms();
+        state_.screen_wake_request.store(false, std::memory_order_relaxed);
+        if (now - last_screen_wake_ms_ < 2000) return;
+
+        if (local_ == Local::Speaking) {
+            barge_in();
+        } else if (local_ == Local::Thinking) {
+            (void)client_->cancel_response();
+            enter_listening();
+        }
+        auto sent = client_->request_attention();
+        if (!sent) {
+            ESP_LOGW(kTag, "screen wake not sent");
+            return;
+        }
+        last_screen_wake_ms_ = now;
+        ESP_LOGI(kTag, "screen tap woke the assistant");
+    }
+
     void service_state()
     {
+        maybe_screen_wake();
         switch (local_) {
         case Local::Init:
             vTaskDelay(pdMS_TO_TICKS(20));
@@ -1269,6 +1309,7 @@ private:
         switch (provider_) {
         case config::Provider::Gemini: return "Gemini";
         case config::Provider::XiaoZhi: return "XiaoZhi";
+        case config::Provider::Xai: return "xAI";
         default: return "OpenAI";
         }
     }
@@ -1277,6 +1318,7 @@ private:
     std::string api_key_;
     config::Provider provider_;
     board::Si12tTouch* touch_; // top touch sensor for barge-in (may be null)
+    std::uint32_t last_screen_wake_ms_{0};
     std::string xiaozhi_url_;
     std::string xiaozhi_token_;
     std::string system_prompt_;

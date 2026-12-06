@@ -619,6 +619,7 @@ async def test_native_not_ready_rejects_desktop_tools_without_post(
 ):
     from types import SimpleNamespace
 
+    monkeypatch.delenv("XAI_API_KEY", raising=False)
     b = make(monkeypatch)
     b._remote_tools["search_conversations"] = {"parameters": {"type": "object"}}
     b._native = SimpleNamespace(ready=False, close=AsyncMock())
@@ -640,6 +641,7 @@ async def test_unavailable_desktop_has_readable_chinese_without_diagnostic_code(
 ):
     import json
 
+    monkeypatch.delenv("XAI_API_KEY", raising=False)
     b = make(monkeypatch)
     b._remote_tools["search_conversations"] = {"parameters": {"type": "object"}}
     b._native.ready = False
@@ -654,4 +656,48 @@ async def test_unavailable_desktop_has_readable_chinese_without_diagnostic_code(
     assert "failureCode" not in output and "native_not_ready" not in raw
     assert b.metrics["tool_outcomes"][name + ":native_not_ready"] == 1
     assert "spoken" in b._provider_tool_instructions()
+    await b.stop()
+
+
+@pytest.mark.asyncio
+async def test_send_task_uses_xai_lookup_when_desktop_is_down(monkeypatch):
+    import json
+
+    b = make(monkeypatch)
+    b._native.ready = False
+    seen = {}
+
+    async def lookup(request):
+        seen["request"] = request
+        return {"relay": "accepted", "spoken": "It is 70 and clear."}
+
+    monkeypatch.setattr("stackchan_mcp.xai_lookup.lookup_for_voice", lookup)
+    await b._tool(
+        {"name": "send_task", "call_id": "weather", "arguments": '{"request":"weather"}'}
+    )
+    raw = next(
+        call.args[0]["item"]["output"]
+        for call in b._send.call_args_list
+        if call.args[0]["type"] == "conversation.item.create"
+    )
+    assert json.loads(raw)["spoken"] == "It is 70 and clear."
+    assert seen["request"] == "weather"
+    assert b.metrics["tool_outcomes"]["send_task:xai_lookup"] == 1
+    await b.stop()
+
+
+@pytest.mark.asyncio
+async def test_conversation_search_does_not_call_xai(monkeypatch):
+    b = make(monkeypatch)
+    b._remote_tools["search_conversations"] = {"parameters": {"type": "object"}}
+    b._native.ready = False
+
+    async def lookup(request):
+        raise AssertionError(request)
+
+    monkeypatch.setattr("stackchan_mcp.xai_lookup.lookup_for_voice", lookup)
+    await b._tool(
+        {"name": "search_conversations", "call_id": "search", "arguments": "{}"}
+    )
+    assert b.metrics["tool_outcomes"]["search_conversations:native_not_ready"] == 1
     await b.stop()

@@ -272,8 +272,15 @@ constexpr const char* kTag = "stackchan";
                 const bool consumed = app::screens::handle_tap(td.x, td.y);
                 if (consumed) {
                     overlay_owns_gesture = true;
-                } else if (barge_in_armed) {
-                    g_state->barge_in_request.store(true, std::memory_order_relaxed);
+                } else {
+                    // Face tap wakes the assistant. While it is already
+                    // speaking, also interrupt the reply so the mic can
+                    // come back. Corner taps and the settings UI consume
+                    // the press above and do not reach here.
+                    g_state->screen_wake_request.store(true, std::memory_order_relaxed);
+                    if (barge_in_armed) {
+                        g_state->barge_in_request.store(true, std::memory_order_relaxed);
+                    }
                 }
             }
             const groki_motion::Policy face_policy{

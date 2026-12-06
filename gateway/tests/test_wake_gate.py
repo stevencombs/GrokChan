@@ -570,6 +570,27 @@ def test_hey_groki_phrase_switches_to_the_optional_keyword(monkeypatch, tmp_path
     assert not spotter._result_matches("hi_grok")
 
 
+def test_hey_retro_bot_phrase_uses_its_keyword_variants(monkeypatch, tmp_path) -> None:
+    from stackchan_mcp import wake_gate
+
+    _clear_wake_env(monkeypatch)
+    monkeypatch.setenv("STACKCHAN_WAKE_PHRASE", "Hey retro Bot")
+    assert wake_gate._keyword_from_env() == "HH EY1 R EH1 T R OW0 B AA1 T @hey_retro_bot"
+
+    model_dir = _fake_kws_model(monkeypatch, tmp_path)
+    spotter = SherpaOnnxKeywordSpotter(
+        model_dir=model_dir,
+        keyword=wake_gate._keyword_from_env(),
+        phrase=wake_gate._phrase_from_env(),
+    )
+    lines = (model_dir / "stackchan_keywords.txt").read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "HH EY1 R EH1 T R OW0 B AA1 T @hey_retro_bot"
+    assert len(lines) == 4
+    for tag in ("hey_retro_bot", "hey_retro_bot_ao", "hey_retro_bot_ow", "hey_retro_bot_ah"):
+        assert spotter._result_matches(tag)
+    assert not spotter._result_matches("hi_grok")
+
+
 def test_custom_wake_keyword_is_written_alone(monkeypatch) -> None:
     from stackchan_mcp.wake_gate import keywords_file_body
 

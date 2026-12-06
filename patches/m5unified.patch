@@ -1,5 +1,143 @@
+diff --git a/src/utility/IMU_Class.cpp b/src/utility/IMU_Class.cpp
+index c57d8e5..0479b65 100644
+--- a/src/utility/IMU_Class.cpp
++++ b/src/utility/IMU_Class.cpp
+@@ -14,8 +14,6 @@
+ #include "imu/MPU6886_Class.hpp"
+ #include "imu/SH200Q_Class.hpp"
+ #include "imu/BMI270_Class.hpp"
+-#include "imu/BMM150_Class.hpp"
+-#include "imu/AK8963_Class.hpp"
+ 
+ #endif
+ 
+@@ -23,6 +21,21 @@ static constexpr char LIBRARY_NAME[] = "M5Unified";
+ 
+ namespace m5
+ {
++  // xtensa-esp-elf-gcc 14.2 (ESP-IDF 5.5.4, -Os) can leave 0x1 in an
++  // IMU unique_ptr. operator bool is then true and the virtual call
++  // LoadProhibiteds. A live object is in DRAM or PSRAM (0x3C000000+).
++  static IMU_Base* real_imu(std::unique_ptr<IMU_Base>& slot)
++  {
++    auto raw = *reinterpret_cast<volatile unsigned long*>(&slot);
++    if (raw >= 0x3C000000ul) {
++      return reinterpret_cast<IMU_Base*>(raw);
++    }
++    if (raw != 0) {
++      *reinterpret_cast<volatile unsigned long*>(&slot) = 0;
++    }
++    return nullptr;
++  }
++
+   static constexpr const char* nvs_key_names[9] = { "ax", "ay", "az", "gx", "gy", "gz", "mx", "my", "mz" };
+ 
+   bool IMU_Class::begin(I2C_Class* i2c, m5::board_t board)
+@@ -119,36 +132,9 @@ namespace m5
+       }
+     }
+ 
+-    {
+-      auto bmm150 = new BMM150_Class();
+-      if (!bmm150->begin(i2c)) {
+-        delete bmm150;
+-      }
+-      else
+-      {
+-        _imu_instance[1].reset(bmm150);
+-        if (board == m5::board_t::board_M5Stack)
+-        { // M5Stack MPU6886 + BMM150構成では、地磁気のX軸とZ軸をそれぞれ反転する
+-          // M5Stack SH200Q + BMM150構成での動作は未確認。(過去に一時期製造されている)
+-          _internal_axisorder_fixed[sensor_index_mag] = (internal_axisorder_t)(axis_invert_x | axis_invert_z); // X軸,Z軸反転
+-        }
+-      }
+-    }
+-
+-    {
+-      auto ak8963 = new AK8963_Class();
+-      if (!ak8963->begin(i2c)) {
+-        delete ak8963;
+-      }
+-      else
+-      {
+-        _imu_instance[1].reset(ak8963);
+-        if (_imu == imu_t::imu_mpu9250)
+-        { // MPU9250内蔵AK8963は地磁気のX軸とY軸を取り換え、Z軸の向きを反転する
+-          _internal_axisorder_fixed[sensor_index_mag ] = (internal_axisorder_t)(axis_order_yxz | axis_invert_z); // Y軸X軸を入替, Z軸反転
+-        }
+-      }
+-    }
++    // BMM150 and AK8963 are not probed. gcc 14.2 -Os miscompiles those
++    // success paths (the branch lands mid-instruction, or unique_ptr
++    // stores 0x1). CoreS3, AtomS3R, and StopWatch have BMI270 only.
+ #endif
+     if (_imu == imu_t::imu_none)
+     {
+@@ -189,9 +175,9 @@ namespace m5
+     bool res = false;
+     for (size_t i = 0; i < 2; ++i)
+     {
+-      if (_imu_instance[i].get())
++      if (auto* imu = real_imu(_imu_instance[i]))
+       {
+-        res = _imu_instance[i]->sleep() || res;
++        res = imu->sleep() || res;
+       }
+     }
+     return res;
+@@ -201,17 +187,17 @@ namespace m5
+   {
+     for (size_t i = 0; i < 2; ++i)
+     {
+-      if (_imu_instance[i].get())
++      if (auto* imu = real_imu(_imu_instance[i]))
+       {
+-        _imu_instance[i]->setClock(freq);
++        imu->setClock(freq);
+       }
+     }
+   }
+ 
+   void IMU_Class::_update_convert_param(void)
+   {
+-    if (_imu_instance[0]) { _imu_instance[0]->getConvertParam(&_convert_param); }
+-    if (_imu_instance[1]) { _imu_instance[1]->getConvertParam(&_convert_param); }
++    if (auto* imu = real_imu(_imu_instance[0])) { imu->getConvertParam(&_convert_param); }
++    if (auto* imu = real_imu(_imu_instance[1])) { imu->getConvertParam(&_convert_param); }
+ 
+     // 加速度は 1.0G ± 0.000488f の範囲に収まるよう調整
+     _offset_data.accel.radius = 1.0f / _convert_param.accel_res;
+@@ -402,9 +388,9 @@ namespace m5
+     sensor_mask_t res = (sensor_mask_t)0;
+     for (size_t i = 0; i < 2; ++i)
+     {
+-      if (_imu_instance[i].get())
++      if (auto* imu = real_imu(_imu_instance[i]))
+       {
+-        uint_fast8_t t = _imu_instance[i]->getImuRawData(&_raw_data);
++        uint_fast8_t t = imu->getImuRawData(&_raw_data);
+         if (t)
+         {
+           res = (sensor_mask_t)(res | t);
+diff --git a/src/utility/IMU_Class.hpp b/src/utility/IMU_Class.hpp
+index 6a7aba0..ff07b9d 100644
+--- a/src/utility/IMU_Class.hpp
++++ b/src/utility/IMU_Class.hpp
+@@ -139,7 +139,11 @@ namespace m5
+ 
+     int16_t getRawData(size_t index);
+ 
+-    IMU_Base* getImuInstancePtr(int idx) const { return _imu_instance[idx].get(); }
++    IMU_Base* getImuInstancePtr(int idx) const {
++      auto* p = _imu_instance[idx].get();
++      // Reject the 0x1 poisoned unique_ptr gcc 14.2 -Os can produce.
++      return reinterpret_cast<unsigned long>(p) >= 0x3C000000ul ? p : nullptr;
++    }
+ 
+   private:
+ 
 diff --git a/src/utility/Speaker_Class.cpp b/src/utility/Speaker_Class.cpp
-index e4094b9..6c9f42e 100644
+index d65fc4f..158f509 100644
 --- a/src/utility/Speaker_Class.cpp
 +++ b/src/utility/Speaker_Class.cpp
 @@ -969,6 +969,17 @@ label_continue_sample:

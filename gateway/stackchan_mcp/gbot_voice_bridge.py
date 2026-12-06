@@ -294,6 +294,8 @@ class GbotVoiceBridge:
             "\nOnly call tools declared in this session. For desktop tasks use native "
             "send_task(request); report acceptance only after relay=accepted. "
             "If send_task is not declared, desktop delegation is unavailable. "
+            "When a tool result includes spoken, read only that text aloud. "
+            "Do not invent a computer name or a relay status that spoken does not state. "
             "工具结果包含 spoken 时，只向用户读出 spoken；不要读 relay、errorClass、"
             "错误码、字段名或调试信息。"
         )
@@ -951,16 +953,34 @@ class GbotVoiceBridge:
             if name in {"send_task", "search_conversations"} and not (
                 self._native and self._native.ready
             ):
-                outcome = "native_not_ready"
-                result = (
-                    self._desktop_failure("native_not_ready")
-                    if name == "send_task"
-                    else {
-                        "ok": False,
-                        "error": "桌面助手暂时未连上，请稍后再试。",
-                        "spoken": "桌面助手暂时未连上，请稍后再试。",
-                    }
-                )
+                result = None
+                # Desktop presence is down. A configured xAI key can still
+                # answer the question; conversation search stays local.
+                if name == "send_task":
+                    request = arguments.get("request")
+                    if (
+                        isinstance(request, str)
+                        and request.strip()
+                        and len(request) <= 20000
+                    ):
+                        from .xai_lookup import lookup_for_voice
+
+                        result = await lookup_for_voice(request)
+                if result is None:
+                    outcome = "native_not_ready"
+                    result = (
+                        self._desktop_failure("native_not_ready")
+                        if name == "send_task"
+                        else {
+                            "ok": False,
+                            "error": "桌面助手暂时未连上，请稍后再试。",
+                            "spoken": "桌面助手暂时未连上，请稍后再试。",
+                        }
+                    )
+                else:
+                    outcome = (
+                        "xai_lookup" if result.get("relay") == "accepted" else "xai_failed"
+                    )
             elif name == "send_task":
                 request = arguments.get("request")
                 if (

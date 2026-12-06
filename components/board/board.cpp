@@ -152,8 +152,11 @@ tl::expected<Board, Error> Board::begin()
                             : "AtomNyan (AtomS3R + Atomic ECHO BASE)");
         return board;
     }
-    // CoreS3: landscape, USB-C on the right edge.
-    M5.Display.setRotation(1);
+    // CoreS3 panel offset_rotation is 3, so setRotation(1) is the panel's
+    // native 240×320 portrait and the face sits 90° clockwise in the
+    // Stack-chan head. setRotation(0) is internal rotation 3: 320×240
+    // landscape, which matches the avatar design space.
+    M5.Display.setRotation(0);
 
     // CoreS3 variants — discriminate M5 base vs Takao base by probing the PY32
     // IO expander at 0x6F (M5 base only). PY32 can take up to ~1.2 s after a

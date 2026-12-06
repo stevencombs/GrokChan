@@ -742,11 +742,15 @@
         <option value="0">OpenAI Realtime</option>
         <option value="1">Google Gemini Live</option>
         <option value="2">XiaoZhi サーバー</option>
+        <option value="3">xAI Voice</option>
       </select>
       <p class="hint">どの会話バックエンドを使うかを切り替えます。キー / 設定は下記すべてに保存できます。</p>
 
       <label for="apikey">OpenAI API キー</label>
       <input type="password" id="apikey" maxlength="256" placeholder="sk-… （変更しない場合は空欄）">
+
+      <label for="xai-apikey">xAI API キー</label>
+      <input type="password" id="xai-apikey" maxlength="256" placeholder="xai-… （変更しない場合は空欄）">
 
       <label for="gemini-apikey">Gemini API キー</label>
       <input type="password" id="gemini-apikey" maxlength="256" placeholder="AIza… （変更しない場合は空欄）">
@@ -1584,6 +1588,8 @@ async function apply() {
     if (pass)      { await postText('/api/password', pass);                   log('パスワード送信', 'ok'); }
     if (apiKey)    { await postText('/api/api-key', apiKey);                  log('OpenAI キー送信', 'ok'); }
     if (geminiKey) { await postText('/api/gemini-api-key', geminiKey);        log('Gemini キー送信', 'ok'); }
+    const xaiKey = $('xai-apikey').value;
+    if (xaiKey)    { await postText('/api/xai-api-key', xaiKey);             log('xAI キー送信', 'ok'); }
     const xzUrl = $('xiaozhi-url').value.trim();
     const xzToken = $('xiaozhi-token').value;
     if (xzUrl)     { await postText('/api/xiaozhi-url', xzUrl);               log('XiaoZhi URL 送信', 'ok'); }

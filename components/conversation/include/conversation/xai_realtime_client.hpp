@@ -1,0 +1,42 @@
+// SPDX-FileCopyrightText: 2026 Kenta IDA <fuga@fugafuga.org>
+// SPDX-License-Identifier: BSL-1.0
+
+#pragma once
+
+#include <memory>
+#include <string>
+
+#include "conversation/conversation_service.hpp"
+
+namespace stackchan::conversation {
+
+// ConversationService backed by the xAI Speech-to-Speech API
+// (wss://api.x.ai/v1/realtime). Server-side VAD and web search. Mic audio is
+// G.711 µ-law at 8 kHz, the same light uplink the OpenAI client uses.
+class XaiRealtimeClient final : public ConversationService {
+public:
+    // `api_key` is the xAI API key (Authorization: Bearer ...).
+    explicit XaiRealtimeClient(std::string api_key);
+    ~XaiRealtimeClient() override;
+
+    XaiRealtimeClient(const XaiRealtimeClient&) = delete;
+    XaiRealtimeClient& operator=(const XaiRealtimeClient&) = delete;
+
+    void set_event_callback(EventCallback cb) override;
+    tl::expected<void, ConversationError> start(const ConversationConfig& config) override;
+    void stop() override;
+    tl::expected<void, ConversationError> push_audio(std::span<const std::int16_t> pcm) override;
+    tl::expected<void, ConversationError> commit_audio() override;
+    tl::expected<void, ConversationError> submit_tool_result(std::string_view call_id,
+                                                             std::string_view output_json) override;
+    tl::expected<void, ConversationError> cancel_response() override;
+    tl::expected<void, ConversationError> request_attention() override;
+    ConversationState state() const override;
+    std::uint32_t tx_evicted_chunks() const override;
+
+private:
+    class Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+} // namespace stackchan::conversation

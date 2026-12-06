@@ -50,6 +50,14 @@ HEY_GROKI_WAKE_KEYWORD_VARIANTS = (
     "HH EY1 G R AO1 K IY0 @hey_groki_ao",
     "HH EY1 G R AH1 K IY0 @hey_groki_ah",
 )
+# "Hey retro Bot": set STACKCHAN_WAKE_PHRASE=hey retro bot.
+HEY_RETRO_BOT_WAKE_PHRASE = "hey retro bot"
+HEY_RETRO_BOT_WAKE_KEYWORD = "HH EY1 R EH1 T R OW0 B AA1 T @hey_retro_bot"
+HEY_RETRO_BOT_WAKE_KEYWORD_VARIANTS = (
+    "HH EY1 R EH1 T R OW0 B AO1 T @hey_retro_bot_ao",
+    "HH EY1 R EH1 T R OW1 B AA1 T @hey_retro_bot_ow",
+    "HH EY1 R EH1 T R OW0 B AH1 T @hey_retro_bot_ah",
+)
 KWS_MODEL_NAME = "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20"
 DEFAULT_SAMPLE_RATE = 16_000
 DEFAULT_PREROLL_S = 2.0
@@ -475,6 +483,8 @@ def keywords_file_body(keyword: str) -> str:
         variants = WAKE_KEYWORD_VARIANTS
     elif wanted == HEY_GROKI_WAKE_KEYWORD:
         variants = HEY_GROKI_WAKE_KEYWORD_VARIANTS
+    elif wanted == HEY_RETRO_BOT_WAKE_KEYWORD:
+        variants = HEY_RETRO_BOT_WAKE_KEYWORD_VARIANTS
     return "".join(f"{line}\n" for line in (wanted, *variants))
 
 
@@ -538,6 +548,8 @@ def _keyword_from_env() -> str:
     phrase = _phrase_from_env()
     if phrase.lower() == HEY_GROKI_WAKE_PHRASE:
         return HEY_GROKI_WAKE_KEYWORD
+    if phrase.lower() == HEY_RETRO_BOT_WAKE_PHRASE:
+        return HEY_RETRO_BOT_WAKE_KEYWORD
     return WAKE_KEYWORD
 
 

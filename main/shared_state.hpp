@@ -363,6 +363,12 @@ public:
     // interrupt now that voice input is paused for the whole assistant turn.
     std::atomic<bool> barge_in_request{false};
 
+    // Set by the LCD touch handler when a tap on the face (not a corner
+    // control, and not while the settings UI is open) should wake the
+    // assistant. The conversation task consumes it and, on backends that
+    // support it, asks the model to greet and listen.
+    std::atomic<bool> screen_wake_request{false};
+
     // --- Balloon (mutex + completion callback; render_task consumes) -------
 
     // Show `text` in the balloon.

@@ -383,10 +383,13 @@ class Gateway:
         await site.start()
 
         self._running = True
+        from .xai_lookup import enabled as xai_lookup_enabled
+
         logger.info(
-            "Gateway started: WS on %s:%d, capture on %s:%d, vision_url=%s, voice_backend=%s",
+            "Gateway started: WS on %s:%d, capture on %s:%d, vision_url=%s, voice_backend=%s, xai_lookup=%s",
             host, ws_port, host, capture_port, self.vision_url,
             self.voice_proxy_url if self.voice_backend == "xiaozhi" else self.voice_backend,
+            "on" if xai_lookup_enabled() else "off",
         )
         # /track is up; now launch the face tracker that posts to it.
         self.face_tracker.start(f"http://127.0.0.1:{capture_port}/track")

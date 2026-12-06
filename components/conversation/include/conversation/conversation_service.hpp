@@ -164,6 +164,14 @@ public:
     // backend generating/streaming and return the session to listening.
     virtual tl::expected<void, ConversationError> cancel_response() = 0;
 
+    // The user tapped the screen to wake the assistant. Backends that can
+    // start a spoken turn from that tap override this. The default reports
+    // InvalidState so a tap stays a local face gesture.
+    virtual tl::expected<void, ConversationError> request_attention()
+    {
+        return tl::unexpected{ConversationError::InvalidState};
+    }
+
     virtual ConversationState state() const = 0;
 
     // Number of mic-uplink chunks evicted (oldest-dropped) from the client's

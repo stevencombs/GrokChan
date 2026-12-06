@@ -1,6 +1,7 @@
 idf_component_register(
     SRCS
         "openai_realtime_client.cpp"
+        "xai_realtime_client.cpp"
         "gemini_live_client.cpp"
         "xiaozhi_client.cpp"
         "base64.cpp"
