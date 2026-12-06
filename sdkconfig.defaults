@@ -127,6 +127,14 @@ CONFIG_MDNS_RESOLVE_TEST_SERVICES=n
 # same group receives it fine, so the socket backend fixes reception.
 CONFIG_MDNS_NETWORKING_SOCKET=y
 
+# lwIP already asks for A before AAAA. A DHCP DNS server that never answers
+# still burns a full retry cycle (~6 s) inside getaddrinfo, and the websocket
+# then fails before TLS with errno 119 (EINPROGRESS left by the non-blocking
+# connect). 1.1.1.1 is consulted only after the DHCP servers time out.
+CONFIG_LWIP_DNS_MAX_SERVERS=3
+CONFIG_LWIP_FALLBACK_DNS_SERVER_SUPPORT=y
+CONFIG_LWIP_FALLBACK_DNS_SERVER_ADDRESS="1.1.1.1"
+
 # Advertise preferred connection parameters via the GAP service so the
 # central can pick a tight interval from the start. Values are in
 # 1.25 ms units: 12–24 = 15–30 ms. Combined with the active update

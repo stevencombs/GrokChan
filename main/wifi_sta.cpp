@@ -21,6 +21,7 @@
 #include <M5Unified.h>
 
 #include <config_service/config_service.hpp>
+#include <wifi_config_service/netdiag.hpp>
 #include <wifi_config_service/wifi_config_service.hpp>
 
 #include "captive_portal.hpp"
@@ -143,6 +144,10 @@ void event_handler(void* /*arg*/, esp_event_base_t base, int32_t id, void* data)
             }
         }
         wifi_config::notify_wifi_connected(true);
+        // A mode change (APSTA back to STA) restores WIFI_PS_MIN_MODEM.
+        // Re-apply the awake setting once the address is up.
+        esp_wifi_set_ps(WIFI_PS_NONE);
+        wifi_config::netdiag_request();
 
         // SNTP — start once on the first connection. The zone is US Eastern
         // with DST. There is no timezone field in NVS or the web settings.
@@ -434,6 +439,7 @@ void wifi_enable_ap_mode() {
     if (st != ESP_OK && st != ESP_ERR_WIFI_NOT_INIT) {
         ESP_LOGW(kTag, "esp_wifi_start (AP) returned %s", esp_err_to_name(st));
     }
+    esp_wifi_set_ps(WIFI_PS_NONE);
 
     // Read the AP IP back so the QR screen reflects whatever the driver
     // chose (default 192.168.4.1 unless reconfigured elsewhere).
@@ -506,6 +512,7 @@ void wifi_disable_ap_mode() {
     // already in flight or the STA is currently paused-while-client).
     if (g_sta_retry_timer != nullptr)
         esp_timer_stop(g_sta_retry_timer);
+    esp_wifi_set_ps(WIFI_PS_NONE);
     if (!g_connected.load(std::memory_order_acquire))
         esp_wifi_connect();
     ESP_LOGI(kTag, "AP down");

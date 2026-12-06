@@ -5,6 +5,8 @@
 #include "settings_sinks.hpp"
 #include "wifi_sta.hpp"
 
+#include <wifi_config_service/netdiag.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -488,6 +490,9 @@ private:
         config_ = cfg;
 
         set_local(Local::Init);
+        if (provider_ == config::Provider::Xai) {
+            wifi_config::netdiag_ensure();
+        }
         auto r = client_->start(config_);
         if (!r) {
             ESP_LOGE(kTag, "client start failed: %d", static_cast<int>(r.error()));

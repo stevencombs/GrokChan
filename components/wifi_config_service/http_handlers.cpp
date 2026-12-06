@@ -12,6 +12,7 @@
 #include <config_service/settings_registry.hpp>
 #include <config_service/staged_config.hpp>
 #include <wifi_config_service/mcp_events.hpp>
+#include <wifi_config_service/netdiag.hpp>
 
 #include <algorithm>
 #include <array>
@@ -432,7 +433,8 @@ esp_err_t handle_status_get(httpd_req_t* req)
     body += "\"servo_range_mode\":" + std::string(range_mode ? "true" : "false") + ",";
     body += "\"servo_yaw_raw\":" + std::to_string(pos.yaw_raw) + ",";
     body += "\"servo_pitch_raw\":" + std::to_string(pos.pitch_raw) + ",";
-    body += "\"board\":" + std::to_string(g_board_kind);
+    body += "\"board\":" + std::to_string(g_board_kind) + ",";
+    body += "\"netdiag\":" + netdiag_json();
     body += "}";
     return send_json(req, body);
 }
