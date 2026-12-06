@@ -53,6 +53,6 @@ For an agent named `assistant`, set `STACKCHAN_TOOL_BOT=assistant` in the gatewa
 
 ### Letting Claude Code change the face directly
 
-Separate from the gateway, the firmware has its own token-protected HTTP API (`/mcp/*`). [tools/stackchan-channel/](../tools/stackchan-channel/README.md) wraps it as an MCP server for Claude Code, with the tools `say`, `set_expression`, `set_balloon` and `get_state`. Set the token in the BLE settings page (Maintenance tab, section "Claude Code Channel (MCP)"). The `say` tool uses the on-device Japanese speech engine, so the text has to be hiragana.
+Separate from the gateway, the firmware has its own token-protected HTTP API (`/mcp/*`). [tools/stackchan-channel/](../tools/stackchan-channel/README.md) wraps it as an MCP server for Claude Code, with the tools `say`, `set_expression`, `set_balloon` and `get_state`. Set the token on the Wi-Fi settings page (Maintenance tab, section "Claude Code Channel (MCP)"); the field is masked and the value is stored in NVS. `say` speaks English through the robot's xAI voice. Hiragana is used only when that session is down.
 
 [Grok Bot login voice](quick-start.md#grok-bot-login-voice)

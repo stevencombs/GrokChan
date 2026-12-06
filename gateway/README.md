@@ -469,6 +469,10 @@ reconnect the MCP client, after a change).
 | `.env` change has no effect | Restart the gateway; with setup A, reconnect the MCP server (`/mcp` in Claude Code). |
 | Gemini hand-off says the task could not be sent | Is `stackchan-gbot-proxy` running (`curl http://127.0.0.1:18770/health`)? Does `gbot bots list` work in a terminal and list the name in `STACKCHAN_TOOL_BOT`? Is the Grok Bot app signed in? |
 
+## Bridging a Discord bot
+
+A bot such as retroBot can speak through the robot over Wi-Fi without this gateway and without USB. The robot's own HTTP API (`POST /mcp/say`, `GET /mcp/events`) takes a bearer token from the Wi-Fi settings page and speaks English in the xAI voice the robot already uses. How a LAN service should POST a line, wait for `say_done`, and handle a busy robot is written up in [tools/stackchan-channel/README.md](../tools/stackchan-channel/README.md#bridging-a-discord-bot). That page is the design. This repository does not include the bridge.
+
 ## MCP tools
 
 | Tool | With Groki Bot firmware |

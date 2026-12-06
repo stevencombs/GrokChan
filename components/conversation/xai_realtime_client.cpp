@@ -3,6 +3,8 @@
 
 #include "conversation/xai_realtime_client.hpp"
 
+#include "conversation/scripted_say.hpp"
+
 #include <atomic>
 #include <cstdio>
 #include <cstring>
@@ -296,6 +298,34 @@ public:
     // A face tap wakes locally (beep + icon). Do not synthesize a greeting.
     tl::expected<void, ConversationError> request_attention() {
         return tl::unexpected{ConversationError::InvalidState};
+    }
+
+    tl::expected<void, ConversationError> speak_verbatim(std::string_view text) {
+        std::lock_guard lock{send_mutex_};
+        if (client_ == nullptr || !esp_websocket_client_is_connected(client_)) {
+            return tl::unexpected{ConversationError::NotConnected};
+        }
+        // A second response.create while one is open is rejected by the server.
+        if (response_active_.load(std::memory_order_relaxed)) {
+            return tl::unexpected{ConversationError::InvalidState};
+        }
+        // Drop any partial uplink so server VAD does not open a user turn
+        // under the announcement.
+        cJSON* clear = cJSON_CreateObject();
+        cJSON_AddStringToObject(clear, "type", "input_audio_buffer.clear");
+        const bool clear_ok = send_json(clear);
+        cJSON_Delete(clear);
+        if (!clear_ok) {
+            return tl::unexpected{ConversationError::SendFailed};
+        }
+        const std::string payload = verbatim_response_json(text);
+        const int rc =
+            esp_websocket_client_send_text(client_, payload.c_str(), static_cast<int>(payload.size()), kSendTimeout);
+        if (rc <= 0) {
+            return tl::unexpected{ConversationError::SendFailed};
+        }
+        ESP_LOGI(kTag, "verbatim say chars=%u", static_cast<unsigned>(text.size()));
+        return {};
     }
 
     tl::expected<void, ConversationError> cancel_response() {
@@ -934,6 +964,10 @@ tl::expected<void, ConversationError> XaiRealtimeClient::cancel_response() {
 
 tl::expected<void, ConversationError> XaiRealtimeClient::request_attention() {
     return impl_->request_attention();
+}
+
+tl::expected<void, ConversationError> XaiRealtimeClient::speak_verbatim(std::string_view text) {
+    return impl_->speak_verbatim(text);
 }
 
 ConversationState XaiRealtimeClient::state() const {

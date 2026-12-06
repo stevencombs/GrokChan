@@ -183,11 +183,12 @@ struct DeviceConfig {
     // torque toggle (the on-device Control page). Defaults to true. Takes effect
     // after the Apply reboot.
     bool servo_enabled = true;
-    // Bearer token for the /mcp/* (Claude Code Channel) HTTP API. Empty →
-    // the entire namespace responds 404 (API disabled). Settable from BLE
-    // / Wi-Fi (write-only). Takes effect after the Apply reboot. When
-    // empty, the firmware falls back to CONFIG_MCP_API_TOKEN at boot so
-    // pre-NVS installs keep working until rotated.
+    // Bearer token for the /mcp/* HTTP API. Empty, with CONFIG_MCP_API_TOKEN
+    // also empty, makes every /mcp/* route answer 404. Write-only: the value
+    // is never returned by status APIs and never written to the log. The
+    // Wi-Fi settings page (Maintenance → Claude Code Channel) and
+    // POST /api/mcp-token store it in NVS and apply it immediately. When NVS
+    // is empty the firmware falls back to CONFIG_MCP_API_TOKEN at boot.
     std::string mcp_api_token;
     // Compact JSON for the LT timekeeper (default talk length, warning
     // threshold, repeat period, announcement texts + kana readings). Empty →

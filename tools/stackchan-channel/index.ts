@@ -6,7 +6,7 @@
 // subprocess via the project's `.mcp.json` and connected over stdio. Exposes
 // four tools that map 1:1 to the firmware's /mcp/* REST endpoints:
 //
-//   say          → POST /mcp/say          (text body = hiragana/katakana)
+//   say          → POST /mcp/say          (JSON: text, optional expression, speaker)
 //   set_expression → POST /mcp/expression (text body = expression name)
 //   set_balloon  → POST /mcp/balloon?hold_ms=N (text body = display text)
 //   get_state    → GET  /mcp/state        (JSON response)
@@ -17,7 +17,7 @@
 //
 // Configuration via env vars (set in your .env or shell):
 //   STACKCHAN_URL    e.g. https://stackchan.example.com   (required)
-//   STACKCHAN_TOKEN  matches CONFIG_MCP_API_TOKEN on the firmware (required)
+//   STACKCHAN_TOKEN  matches the MCP bearer stored on the robot (required)
 //
 // Phase 2 adds push: a background SSE reader on GET /mcp/events relays
 // device-initiated events (boot, touch stroke, say_done, conversation_state)
@@ -91,8 +91,7 @@ const mcp = new Server(
     },
     instructions:
       'Stack-chan is an M5Stack desktop robot. You can drive the avatar face, ' +
-      'the speech balloon, and on-device speech (jtts). Text passed to `say` must ' +
-      'be kana (hiragana or katakana); there is no kanji-to-reading conversion. ' +
+      'the speech balloon, and speech. `say` speaks English in the robot\'s xAI voice. ' +
       'Use expressions and balloons lightly so they do not get in the way. ' +
       'Call get_state to check status. The device pushes boot, touch, say_done, ' +
       'and conversation_state events as Channel notifications.',
@@ -140,7 +139,7 @@ async function streamEvents(): Promise<void> {
         },
       });
       if (!r.ok || !r.body) {
-        // 404 = firmware has /mcp/* disabled (empty token Kconfig). No point
+        // 404 = firmware has /mcp/* disabled (no bearer token). No point
         // hammering it — wait a long while then re-check in case the user
         // flashed a build with the API enabled.
         const waitMs = r.status === 404 ? 60_000 : backoffMs;
@@ -200,11 +199,13 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: 'say',
       description:
-        'Speak on Stack-chan. The text must be kana. Kanji is not read (jtts has no reading dictionary). A call during speech is queued until the current utterance finishes.',
+        'Speak English on Stack-chan in its xAI voice. One line can wait behind the current utterance. A second line while one is already waiting returns HTTP 409. say_done fires when playback finishes.',
       inputSchema: {
         type: 'object',
         properties: {
-          text: { type: 'string', maxLength: 200, description: 'Kana text (hiragana or katakana)' },
+          text: { type: 'string', maxLength: 1000, description: 'English text to speak verbatim' },
+          expression: { type: 'string', enum: EXPRESSION_NAMES as unknown as string[] },
+          speaker: { type: 'string', maxLength: 64, description: 'Log label only, for example retroBot' },
         },
         required: ['text'],
       },
@@ -249,9 +250,14 @@ mcp.setRequestHandler(CallToolRequestSchema, async (req) => {
       case 'say': {
         const text = String(args.text ?? '');
         if (!text) return errorContent('text is required');
-        const r = await callFirmware('POST', '/mcp/say', text);
+        const expression = typeof args.expression === 'string' ? args.expression : '';
+        const speaker = typeof args.speaker === 'string' ? args.speaker : '';
+        const payload: Record<string, string> = { text };
+        if (expression) payload.expression = expression;
+        if (speaker) payload.speaker = speaker;
+        const r = await callFirmware('POST', '/mcp/say', JSON.stringify(payload));
         if (r.status !== 200) return errorContent(`HTTP ${r.status}: ${r.text}`);
-        return okContent('queued');
+        return okContent(r.text || 'queued');
       }
       case 'set_expression': {
         const expr = String(args.expression ?? '');

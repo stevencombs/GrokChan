@@ -38,6 +38,8 @@ endif()
 add_library(cjson_host STATIC ${CJSON_DIR}/cJSON.c)
 target_include_directories(cjson_host PUBLIC ${CJSON_DIR})
 
+find_package(Threads REQUIRED)
+
 enable_testing()
 
 add_executable(conversation_test_control_dispatch test_control_dispatch.cpp)
@@ -50,3 +52,14 @@ add_executable(conversation_test_wake_phrase test_wake_phrase.cpp)
 target_include_directories(conversation_test_wake_phrase PRIVATE ${CONVERSATION_ROOT}/include)
 target_compile_options(conversation_test_wake_phrase PRIVATE -Wall -Wextra)
 add_test(NAME wake_phrase COMMAND conversation_test_wake_phrase)
+
+add_executable(conversation_test_scripted_say test_scripted_say.cpp ${CONVERSATION_ROOT}/scripted_say.cpp)
+target_include_directories(conversation_test_scripted_say PRIVATE ${CONVERSATION_ROOT}/include)
+target_link_libraries(conversation_test_scripted_say PRIVATE cjson_host Threads::Threads)
+target_compile_options(conversation_test_scripted_say PRIVATE -Wall -Wextra)
+add_test(NAME scripted_say COMMAND conversation_test_scripted_say)
+
+add_executable(conversation_test_retrobot_persona test_retrobot_persona.cpp)
+target_include_directories(conversation_test_retrobot_persona PRIVATE ${CONVERSATION_ROOT}/include)
+target_compile_options(conversation_test_retrobot_persona PRIVATE -Wall -Wextra)
+add_test(NAME retrobot_persona COMMAND conversation_test_retrobot_persona)
