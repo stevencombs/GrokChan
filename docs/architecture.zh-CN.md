@@ -5,7 +5,7 @@
 Groki Bot 分三层，每一层都建立在前一层之上，按需加装：
 
 1. **固件**：跑在机器人上（M5Stack CoreS3 加 Stack-chan 底座）。单独使用时，用你自己的 API 密钥直接和 OpenAI Realtime 或 Gemini Live 对话。
-2. **网关**：跑在你的电脑上（[gateway/](../gateway/README.zh-CN.md)）。机器人改为把麦克风声音发给网关，网关用「Hi Grok」唤醒词加 Gemini Live 对话，并提供 MCP 服务给 Claude 等 MCP 客户端使用。
+2. **网关**：跑在你的电脑上（[gateway/](../gateway/README.zh-CN.md)）。机器人改为把麦克风声音发给网关，网关用自己的「Hi Grok」关键词加 Gemini Live 对话，并提供 MCP 服务给 Claude 等 MCP 客户端使用。机身 xAI 语音的唤醒是「Retro Bot」或轻点脸部，不是这句网关关键词。
 3. **把任务交给 Grok Bot**：网关通过本机一个小的转发服务，把任务交给 Grok Bot 应用里的智能体，再让机器人把智能体的回复念出来。
 
 ```mermaid

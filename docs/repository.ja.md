@@ -13,7 +13,7 @@ Groki は Grok bot バックエンドによるネイティブ音声に対応し�
 > （全文は [third_party/emotion-ball/](../third_party/emotion-ball)）。
 > PC 側のゲートウェイ（Gemini / Grok ログイン音声、ウェイクワード、MCP、ネイティブ Grok Bot 連携）は [gateway/](../gateway/README.md)、
 > 全体の構成と通信は [docs/architecture.md](architecture.md)（英語）を参照してください。
-> ウェイクワードは既定で「Hi Grok」、`gateway/.env` に `STACKCHAN_WAKE_PHRASE=hey groki` を設定すると「Hey Groki」になります。
+> ロボット本体のウェイクは「Retro Bot」（または顔タップ）です。PC 側ゲートウェイのキーワードは既定で「Hi Grok」、`gateway/.env` に `STACKCHAN_WAKE_PHRASE=hey groki` を設定すると「Hey Groki」になります。
 
 ## 起動シーケンス (CoreS3 標準パス)
 

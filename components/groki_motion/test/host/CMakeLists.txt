@@ -38,6 +38,16 @@ target_include_directories(groki_motion_test_led_runtime PRIVATE ${REPO_ROOT}/ma
 target_compile_options(groki_motion_test_led_runtime PRIVATE -Wall -Wextra)
 add_test(NAME led_runtime COMMAND groki_motion_test_led_runtime)
 
+add_executable(groki_motion_test_led_rmt_plan test_led_rmt_plan.cpp)
+target_include_directories(groki_motion_test_led_rmt_plan PRIVATE ${REPO_ROOT}/components/board/include)
+target_compile_options(groki_motion_test_led_rmt_plan PRIVATE -Wall -Wextra)
+add_test(NAME led_rmt_plan COMMAND groki_motion_test_led_rmt_plan)
+
+add_executable(groki_motion_test_happy_dance test_happy_dance.cpp)
+target_link_libraries(groki_motion_test_happy_dance PRIVATE groki_motion_host)
+target_compile_options(groki_motion_test_happy_dance PRIVATE -Wall -Wextra)
+add_test(NAME happy_dance COMMAND groki_motion_test_happy_dance)
+
 add_executable(groki_motion_test_face_input test_face_input.cpp)
 target_link_libraries(groki_motion_test_face_input PRIVATE groki_motion_host)
 # expression_for lives in the assembly layer; avatar_vm for the enum.

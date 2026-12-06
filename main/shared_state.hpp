@@ -41,20 +41,17 @@ enum class ConvStatus : int {
 template <typename T>
 class VersionedValue {
 public:
-    void set(T value)
-    {
+    void set(T value) {
         std::lock_guard lock{mutex_};
         value_ = std::move(value);
         version_.fetch_add(1, std::memory_order_release);
     }
 
-    std::uint32_t version() const noexcept
-    {
+    std::uint32_t version() const noexcept {
         return version_.load(std::memory_order_acquire);
     }
 
-    T snapshot() const
-    {
+    T snapshot() const {
         std::lock_guard lock{mutex_};
         return value_;
     }
@@ -161,8 +158,12 @@ public:
         // Fine-grained voice / wait state (idle/listening/thinking/speaking).
         // Distinct from `status` (Talking lumps thinking + speaking). Written
         // by the conversation task; the expression controller maps it.
-        std::atomic<std::uint8_t> voice_state{
-            static_cast<std::uint8_t>(stackchan::avatar::VoiceState::Idle)};
+        std::atomic<std::uint8_t> voice_state{static_cast<std::uint8_t>(stackchan::avatar::VoiceState::Idle)};
+        // esp_timer milliseconds. Non-zero means a wake is open until this
+        // deadline (phrase or face tap). 0 means waiting for the next wake.
+        // The render task compares it with the same clock, so the icon hides
+        // when the window ends without another write.
+        std::atomic<std::uint32_t> awake_until_ms{0};
     };
     Conversation conv;
 
@@ -222,9 +223,9 @@ public:
         // the BLE / Wi-Fi services receive their own pushed copies. mv / pct
         // stay at -1 until the first valid read (and if the INA226 is
         // absent), so all surfaces show "—".
-        std::atomic<std::int16_t> mv{-1};  // bus voltage [mV]
-        std::atomic<std::int16_t> ma{0};   // shunt current [mA] (discharge sign per wiring)
-        std::atomic<std::int8_t> pct{-1};  // 0..100, or -1 = unknown
+        std::atomic<std::int16_t> mv{-1}; // bus voltage [mV]
+        std::atomic<std::int16_t> ma{0};  // shunt current [mA] (discharge sign per wiring)
+        std::atomic<std::int8_t> pct{-1}; // 0..100, or -1 = unknown
         // Whether the render task draws the top-left battery gauge over the
         // avatar. Seeded from NVS at boot (DeviceConfig::battery_gauge_enabled).
         std::atomic<bool> gauge_enabled{false};
@@ -281,9 +282,12 @@ public:
         // chain has the diodes much closer to the user's eye so the same
         // gain reads as glare. Single u32 colour payload keeps the load
         // lock-free (0x00RRGGBB).
-        std::atomic<std::uint8_t> mode{3}; // 3 = kModeGradient (rainbow)
+        std::atomic<std::uint8_t> mode{3};             // 3 = kModeGradient (rainbow)
         std::atomic<std::uint32_t> color{0x00404040u}; // ignored by gradient
         std::atomic<std::uint8_t> brightness{26};
+        // Happy-dance pattern (groki_motion::DanceLed). 0 is the normal
+        // power light plus the right-ear speech cycle. led_task reads it.
+        std::atomic<std::uint8_t> fx{0};
         // Gradient (rainbow) revolution period in tenths of a second.
         // 60 = 6.0 s (the historical hardcoded value). led_task uses
         // (period_ds / 10) as the divisor on the hue ramp. Clamped to >= 1
@@ -377,10 +381,8 @@ public:
     //  - on_complete: invoked once when the balloon finishes (after hold or
     //    after a marquee pass). Fired from the render task; the
     //    implementation must be cheap and thread-safe.
-    void set_balloon_text(std::string_view text,
-                          std::uint32_t hold_ms = 0,
-                          BalloonCompletionCallback on_complete = {})
-    {
+    void set_balloon_text(std::string_view text, std::uint32_t hold_ms = 0,
+                          BalloonCompletionCallback on_complete = {}) {
         {
             std::lock_guard lock{balloon_mutex_};
             balloon_text_.assign(text);
@@ -395,8 +397,7 @@ public:
     }
 
     // Force-clear the balloon. Completion callback is dropped without firing.
-    void clear_balloon()
-    {
+    void clear_balloon() {
         std::lock_guard lock{balloon_mutex_};
         balloon_text_.clear();
         balloon_hold_ms_ = 0;
@@ -408,8 +409,7 @@ public:
     // Called by the render task when the avatar finishes displaying the
     // current balloon. Hides the balloon and invokes the completion callback
     // (if any) outside the lock.
-    void notify_balloon_complete()
-    {
+    void notify_balloon_complete() {
         BalloonCompletionCallback cb;
         {
             std::lock_guard lock{balloon_mutex_};
@@ -429,19 +429,16 @@ public:
     }
 
     // Returns the current balloon version (incremented on every change).
-    std::uint32_t balloon_version() const noexcept
-    {
+    std::uint32_t balloon_version() const noexcept {
         return balloon_version_.load(std::memory_order_acquire);
     }
 
-    bool balloon_visible() const noexcept
-    {
+    bool balloon_visible() const noexcept {
         return balloon_visible_.load(std::memory_order_acquire);
     }
 
     // Copies the current text + hold time into the supplied outputs.
-    void snapshot_balloon(std::string& text_out, std::uint32_t& hold_ms_out) const
-    {
+    void snapshot_balloon(std::string& text_out, std::uint32_t& hold_ms_out) const {
         std::lock_guard lock{balloon_mutex_};
         text_out = balloon_text_;
         hold_ms_out = balloon_hold_ms_;
@@ -454,38 +451,55 @@ public:
     // parses it (off the BLE host task) and applies it via
     // Avatar::set_face_tuning when the version bumps. Set at boot from NVS
     // and live on every BLE write.
-    void set_face_config(std::string_view json) { face_config_.set(std::string{json}); }
-    std::uint32_t face_config_version() const noexcept { return face_config_.version(); }
-    std::string snapshot_face_config() const { return face_config_.snapshot(); }
+    void set_face_config(std::string_view json) {
+        face_config_.set(std::string{json});
+    }
+    std::uint32_t face_config_version() const noexcept {
+        return face_config_.version();
+    }
+    std::string snapshot_face_config() const {
+        return face_config_.snapshot();
+    }
 
     // LT timekeeper config (warn/over announcement words + thresholds),
     // carried as compact JSON. BLE/HTTP write it from their host tasks;
     // demo_loop polls the version and re-runs LtTimer::configure off the
     // writer's stack.
-    void set_lt_config(std::string_view json) { lt_config_.set(std::string{json}); }
-    std::uint32_t lt_config_version() const noexcept { return lt_config_.version(); }
-    std::string snapshot_lt_config() const { return lt_config_.snapshot(); }
+    void set_lt_config(std::string_view json) {
+        lt_config_.set(std::string{json});
+    }
+    std::uint32_t lt_config_version() const noexcept {
+        return lt_config_.version();
+    }
+    std::string snapshot_lt_config() const {
+        return lt_config_.snapshot();
+    }
 
     // Live avatar DSL bytecode (the .avbc binary the avatar_vm runs). Set at
     // boot from NVS (empty if none persisted), and replaced live via the
     // BLE / Wi-Fi upload sinks. The render task polls the version, and on a
     // bump calls Avatar::load_face_bytecode (or reset_face_bytecode when
     // empty).
-    void set_face_bytecode(std::span<const std::uint8_t> bytes)
-    {
+    void set_face_bytecode(std::span<const std::uint8_t> bytes) {
         face_bytecode_.set({bytes.begin(), bytes.end()});
     }
-    void clear_face_bytecode() { face_bytecode_.set({}); }
-    std::uint32_t face_bytecode_version() const noexcept { return face_bytecode_.version(); }
-    std::vector<std::uint8_t> snapshot_face_bytecode() const { return face_bytecode_.snapshot(); }
+    void clear_face_bytecode() {
+        face_bytecode_.set({});
+    }
+    std::uint32_t face_bytecode_version() const noexcept {
+        return face_bytecode_.version();
+    }
+    std::vector<std::uint8_t> snapshot_face_bytecode() const {
+        return face_bytecode_.snapshot();
+    }
 
     // Audio pipeline metrics (one snapshot per finished/aborted reply).
     // Conv-task fills this at end-of-turn in log_playback_metrics(); HTTP
     // (`GET /api/metrics/audio`) and BLE (chr 0x1f) read it back.
     struct AudioMetrics {
-        std::uint32_t turn_at_ms = 0;          // now_ms() when the snapshot was written
+        std::uint32_t turn_at_ms = 0; // now_ms() when the snapshot was written
         std::uint32_t chunk_count = 0;
-        std::uint32_t speaker_sample_rate = 0;  // nominal Hz (24000 for Gemini, 8000 for OpenAI µ-law)
+        std::uint32_t speaker_sample_rate = 0; // nominal Hz (24000 for Gemini, 8000 for OpenAI µ-law)
         // Event-queue hop latency: emit_us → conv-task receive
         float recv_lag_us_avg = 0, recv_lag_us_min = 0, recv_lag_us_max = 0;
         // Recv → handed-to-playRaw delay
@@ -502,9 +516,15 @@ public:
         // the WebSocket uplink couldn't keep up with mic capture.
         std::uint32_t tx_evicted_chunks = 0;
     };
-    void update_audio_metrics(const AudioMetrics& m) { audio_metrics_.set(m); }
-    std::uint32_t audio_metrics_version() const noexcept { return audio_metrics_.version(); }
-    AudioMetrics snapshot_audio_metrics() const { return audio_metrics_.snapshot(); }
+    void update_audio_metrics(const AudioMetrics& m) {
+        audio_metrics_.set(m);
+    }
+    std::uint32_t audio_metrics_version() const noexcept {
+        return audio_metrics_.version();
+    }
+    AudioMetrics snapshot_audio_metrics() const {
+        return audio_metrics_.snapshot();
+    }
 
 private:
     mutable std::mutex balloon_mutex_;

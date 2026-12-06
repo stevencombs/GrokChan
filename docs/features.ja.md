@@ -2,9 +2,11 @@
 
 # 機能
 
-- **AI 音声対話**: OpenAI Realtime / Google Gemini Live / XiaoZhi サーバーに WebSocket
-  接続。マイク入力 → 応答音声 → 口パク連動。半二重 CoreS3 では発話中マイクを止め、
-  応答中は LCD タップ / 頭タッチ (Si12T) で barge-in 可能。サーバー側 VAD で
+- **AI 音声対話**: OpenAI Realtime / Google Gemini Live / xAI / XiaoZhi サーバーに WebSocket
+  接続。xAI 経路は「Retro Bot」または顔タップで起動し、短いビープと左上アイコンで示し、
+  自己紹介は話さない。マイク入力 → 応答音声 → 口パク連動。半二重 CoreS3 では発話中マイクを止め、
+  応答中は LCD タップ / 頭タッチ (Si12T) で barge-in 可能。頭センサーを 3 秒押し続けると
+  短いハッピーダンス。サーバー側 VAD で
   ターン検出。OpenAI / Gemini ではツール (`set_expression` / `set_head_pose` /
   `speak_katakoto`) で表情・首振り・カタコト声を制御、XiaoZhi は感情を表情にマップ。
   応答テキストは吹き出しに進行表示。

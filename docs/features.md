@@ -7,10 +7,10 @@
 ![AI voice conversation: the microphone connects to one of three services over WebSocket; replies drive audio, mouth shape, expression and servos](images/voice-flow.svg)
 
 - **Expression engine**: aora eye-ring contours (48 points per eye), 15 expressions, blink, ring cycling and four-weight blending. The body layer keeps breathing, happy bounce, squash while speaking, shy floating hearts and blush.
-- **AI voice conversation**: WebSocket connection to OpenAI Realtime, Google Gemini Live or a XiaoZhi server. Microphone audio goes up; reply audio drives the mouth. The half-duplex CoreS3 mutes the microphone while speaking; tap the screen or touch the head to interrupt a reply (barge-in).
+- **AI voice conversation**: WebSocket connection to OpenAI Realtime, Google Gemini Live, xAI Speech-to-Speech, or a XiaoZhi server. On the xAI path the robot wakes when the transcript matches "Retro Bot", or when you tap the face. A short beep and an upper-left icon (same row as the battery mark) show that it is awake; it does not say hello. Microphone audio goes up; reply audio drives the mouth. The half-duplex CoreS3 mutes the microphone while speaking; tap the screen or touch the head to interrupt a reply (barge-in).
 - **Servo head motion**: SCS0009 yaw and pitch with a trapezoidal velocity profile.
 - **Face tracking** (with the gateway on a Mac): a Mac camera tracker finds your face and the gateway turns the head to follow it; following pauses while the robot talks or listens. Setup: [gateway README, Face tracking](../gateway/README.md#face-tracking).
-- **Head touch**: Si12T three-zone capacitive touch (front, middle, back); stroking switches to the shy face (Affection).
+- **Head touch**: Si12T three-zone capacitive touch (front, middle, back); stroking switches to the shy face (Affection). Holding the head sensor for 3 seconds starts one short happy dance (head motion, happy face, ear lights), then the robot returns to its previous pose. A hold during speech does not start the dance.
 - **Speech balloon**: reply text on a rounded white panel at the bottom of the screen; long text scrolls as a marquee.
 - **Three setup paths**: BLE (NimBLE GATT), Wi-Fi STA (mDNS HTTP), SoftAP with a captive portal (iOS friendly).
 - **OTA**: dual partitions with boot verification and rollback. Update over BLE in chunks, by local upload over Wi-Fi, or by letting the device fetch the matching board firmware from GitHub Pages.

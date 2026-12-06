@@ -110,9 +110,9 @@ struct ToolCall {
 // the refcount is copied, not the samples.
 struct ConversationEvent {
     ConversationEventType type;
-    ConversationState state{ConversationState::Idle};        // for StateChanged
-    std::string text;                                        // transcripts / text deltas
-    std::shared_ptr<const std::vector<std::int16_t>> audio;  // PCM16 mono chunk
+    ConversationState state{ConversationState::Idle};       // for StateChanged
+    std::string text;                                       // transcripts / text deltas
+    std::shared_ptr<const std::vector<std::int16_t>> audio; // PCM16 mono chunk
     std::optional<ToolCall> tool_call;
     std::optional<ConversationError> error;
     std::uint8_t led_r{0};
@@ -164,11 +164,9 @@ public:
     // backend generating/streaming and return the session to listening.
     virtual tl::expected<void, ConversationError> cancel_response() = 0;
 
-    // The user tapped the screen to wake the assistant. Backends that can
-    // start a spoken turn from that tap override this. The default reports
-    // InvalidState so a tap stays a local face gesture.
-    virtual tl::expected<void, ConversationError> request_attention()
-    {
+    // Face-tap wake is local (a beep and an icon). Do not start a spoken
+    // greeting from this call. The default reports InvalidState.
+    virtual tl::expected<void, ConversationError> request_attention() {
         return tl::unexpected{ConversationError::InvalidState};
     }
 
@@ -180,7 +178,9 @@ public:
     // end-of-turn so uplink congestion shows up in the audio-metrics snapshot
     // instead of as per-chunk log spam. Backends without a client-side TX
     // queue keep the default 0.
-    virtual std::uint32_t tx_evicted_chunks() const { return 0; }
+    virtual std::uint32_t tx_evicted_chunks() const {
+        return 0;
+    }
 };
 
 } // namespace stackchan::conversation

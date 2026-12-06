@@ -40,8 +40,7 @@ using avatar::RichCanvas;
 // Small battery glyph just left of the top-right settings corner, so a
 // tap on the corner still opens settings and a tap on the top-left still
 // mutes. The number uses the built-in font, not the large caption font.
-void draw_battery(RichCanvas& canvas, int pct)
-{
+void draw_battery(RichCanvas& canvas, int pct) {
     constexpr int body_w = 24;
     constexpr int body_h = 12;
     constexpr int nub_w = 3;
@@ -52,16 +51,20 @@ void draw_battery(RichCanvas& canvas, int pct)
     const std::uint16_t empty = canvas.color565(16, 16, 16);
     std::uint16_t fill = canvas.color565(80, 220, 120);
     int shown = pct;
-    if (shown > 100) shown = 100;
-    if (shown < 20) fill = canvas.color565(230, 80, 80);
-    else if (shown < 40) fill = canvas.color565(235, 200, 90);
+    if (shown > 100)
+        shown = 100;
+    if (shown < 20)
+        fill = canvas.color565(230, 80, 80);
+    else if (shown < 40)
+        fill = canvas.color565(235, 200, 90);
 
     canvas.fillRoundRect(x, y, body_w, body_h, 2, empty);
     canvas.drawRoundRect(x, y, body_w, body_h, 2, outline);
     canvas.fillRect(x + body_w, y + 3, nub_w, body_h - 6, outline);
     if (shown > 0) {
         int w = (body_w - 4) * shown / 100;
-        if (w < 1) w = 1;
+        if (w < 1)
+            w = 1;
         canvas.fillRect(x + 2, y + 2, w, body_h - 4, fill);
     }
     if (pct >= 0) {
@@ -73,6 +76,21 @@ void draw_battery(RichCanvas& canvas, int pct)
         canvas.setTextDatum(lgfx::textdatum_t::middle_right);
         canvas.drawString(buf, x - 3, y + body_h / 2);
     }
+}
+
+// Awake mark: same row and height as the battery body, upper left.
+// Drawn into the frame after the face, inside one group, so the direct
+// canvas blits it once and the face VM does not repaint over it.
+void draw_awake_icon(RichCanvas& canvas, int x, int y) {
+    constexpr int body = 12;
+    const std::uint16_t outline = canvas.color565(235, 235, 235);
+    const std::uint16_t empty = canvas.color565(16, 16, 16);
+    const std::uint16_t dot = canvas.color565(80, 220, 120);
+    canvas.begin_group(x - 1, y - 1, body + 2, body + 2);
+    canvas.fillRoundRect(x, y, body, body, 2, empty);
+    canvas.drawRoundRect(x, y, body, body, 2, outline);
+    canvas.fillCircle(x + body / 2, y + body / 2, 3, dot);
+    canvas.end_group();
 }
 
 void draw_mute_badge(RichCanvas& canvas, int x, int y) {
@@ -152,6 +170,7 @@ void render_task_entry(void* arg) {
     bool balloon_pending = false;
     bool ui_was_active = false;
     bool last_muted = false;
+    bool last_awake_icon = false;
 
     for (;;) {
         const std::uint32_t now_ms = static_cast<std::uint32_t>(esp_timer_get_time() / 1000);
@@ -217,6 +236,12 @@ void render_task_entry(void* arg) {
         const bool muted_now = state->speaker.muted.load(std::memory_order_relaxed);
         if (muted_now != last_muted) {
             last_muted = muted_now;
+            avatar.request_full_repaint();
+        }
+        const std::uint32_t awake_until = state->conv.awake_until_ms.load(std::memory_order_relaxed);
+        const bool awake_icon = awake_until != 0 && static_cast<std::int32_t>(awake_until - now_ms) > 0;
+        if (awake_icon != last_awake_icon) {
+            last_awake_icon = awake_icon;
             avatar.request_full_repaint();
         }
 
@@ -298,6 +323,14 @@ void render_task_entry(void* arg) {
         const bool gauge_shown = bat_pct >= 0;
         if (gauge_shown) {
             draw_battery(canvas, bat_pct);
+        }
+
+        // Same vertical row as the battery (y = 8, 12 px tall). Shift right
+        // of the mute badge when that corner is already taken.
+        if (awake_icon) {
+            const int inset = args.circular_display ? static_cast<int>(canvas_w * (1.0f - 0.70710678f) * 0.5f) + 4 : 8;
+            const int x = state->speaker.muted.load(std::memory_order_relaxed) ? inset + 40 : inset;
+            draw_awake_icon(canvas, x, 8);
         }
 
         // Mute badge, below the battery gauge when both are up. Round
