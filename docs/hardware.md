@@ -1,4 +1,4 @@
-[English](hardware.md) | [中文](hardware.zh-CN.md) | [日本語](hardware.ja.md)
+[English](hardware.md) | [Chinese](hardware.zh-CN.md) | [Japanese](hardware.ja.md)
 
 # Hardware
 

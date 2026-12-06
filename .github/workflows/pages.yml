@@ -27,7 +27,7 @@ on:
       # change to any of them must rebuild the Pages site.
       - 'assets/*.avdsl'
       # HMM voice catalog: the .htsvoice files + voices.json manifest served
-      # for the on-device "サーバーから取得" install path (voice_fetch).
+      # for the on-device "Get one from the server" install path (voice_fetch).
       - 'assets/voices/**'
       - 'assets/voices.json'
       - '.github/workflows/pages.yml'
@@ -80,7 +80,7 @@ jobs:
           # offer identical authoring UX (the difference is the send path:
           # HTTP POST on the Wi-Fi page, BLE chr 0x21 chunked write here).
           # Without injection the page still works in file:// dev — the
-          # DSL editor just reports "コンパイラ未起動".
+          # DSL editor just reports "DSL compiler not started".
           node tools/avatar_dsl/inject.mjs \
               tools/settings.html \
               _site/settings.html \

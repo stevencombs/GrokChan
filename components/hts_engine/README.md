@@ -1,24 +1,24 @@
 # hts_engine (vendored)
 
-[hts_engine API](https://hts-engine.sourceforge.net/) 1.10 の組み込み向け改変コピー。
-ライセンスは Modified BSD ([COPYING](COPYING) 参照)。
+Embedded-oriented fork of [hts_engine API](https://hts-engine.sourceforge.net/) 1.10.
+License: Modified BSD (see [COPYING](COPYING)).
 Copyright (c) 2001-2015 Nagoya Institute of Technology / 2001-2008 Tokyo Institute of Technology.
 
-## upstream (hts_engine_API-1.10) からの改変点
+## Changes from upstream (hts_engine_API-1.10)
 
-1. **double → float 一括変換** — ESP32-S3 の FPU は単精度のみのため。
-   機械的変換: `sed 's/\bdouble\b/float/g'` + 数学関数を `expf/logf/sqrtf/powf/
-   cosf/sinf/fabsf/floorf/ceilf/atanf` に置換。PDF データはもともと float32。
-2. **メモリからのロード API** (`stackchan:` コメント付き)
-   - `HTS_Engine_load_data()` / `HTS_ModelSet_load_data()` — flash mmap した
-     .htsvoice イメージを**コピーせずに**ロードする。呼び出し側がバッファを
-     ロード完了まで生かすこと (パース後は不要。木・PDF はヒープに展開される)。
-   - `HTS_fopen_from_data_ref()` — 非所有ビューの HTS_File。
-   - `HTS_fopen_from_fp()` の HTS_DATA 分岐をコピーからビューに変更
-     (ロード時の一時ヒープ 1.4 MB 削減)。
-3. **HTS_calloc が ESP_PLATFORM では PSRAM 優先** (`heap_caps_malloc(MALLOC_CAP_SPIRAM)`、
-   失敗時は内部 RAM フォールバック)。
-4. portaudio 依存は `AUDIO_PLAY_NONE` で無効 (HTS_audio.c はスタブ)。
+1. **double converted to float throughout** — the ESP32-S3 FPU is single-precision only.
+   Mechanical conversion: `sed 's/\bdouble\b/float/g'`, and math calls replaced with
+   `expf/logf/sqrtf/powf/cosf/sinf/fabsf/floorf/ceilf/atanf`. PDF data was already float32.
+2. **Load-from-memory API** (marked with `stackchan:` comments)
+   - `HTS_Engine_load_data()` / `HTS_ModelSet_load_data()` — load a flash-mmap'd
+     .htsvoice image **without copying it**. The caller must keep the buffer alive
+     until loading finishes (it is not needed after parsing; trees and PDFs are expanded on the heap).
+   - `HTS_fopen_from_data_ref()` — a non-owning `HTS_File` view.
+   - The `HTS_DATA` branch of `HTS_fopen_from_fp()` was changed from a copy to a view
+     (saves a 1.4 MB temporary heap allocation at load time).
+3. **`HTS_calloc` prefers PSRAM on `ESP_PLATFORM`** (`heap_caps_malloc(MALLOC_CAP_SPIRAM)`,
+   falling back to internal RAM on failure).
+4. The portaudio dependency is disabled with `AUDIO_PLAY_NONE` (`HTS_audio.c` is a stub).
 
-float 化の精度検証は `components/jtts/test/host` の hts ホストテスト
-(double 版 CLI との出力 NRMSE 比較) を参照。
+Float-conversion accuracy is checked by the hts host tests under `components/jtts/test/host`
+(output NRMSE against the double-precision CLI).

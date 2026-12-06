@@ -1,7 +1,5 @@
-[English](troubleshooting.md) | [中文](troubleshooting.zh-CN.md) | [日本語](troubleshooting.ja.md)
+# Download mode
 
-# ダウンロードモード
+This documentation is maintained in English. The Japanese translation of this page is no longer kept here.
 
-[Download mode](troubleshooting.md#download-mode)
-
-[Known issues](known_issues.md)
+Read the [English page](troubleshooting.md).
