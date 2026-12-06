@@ -44,13 +44,11 @@ tl::expected<void, Error> NekomimiLedStrip::begin() {
     strip_cfg.color_component_format = LED_STRIP_COLOR_COMPONENT_FMT_GRB;
     strip_cfg.flags.invert_out = 0;
 
-    // 18 LEDs × 24 bits = 432 symbols, plus the reset. The whole frame has
-    // to sit in one DMA buffer. begin() runs after httpd has taken its
-    // stack, so a leftover of 12–14.5 KB is free for that buffer. The old
-    // check treated that range as "still reserved for httpd" and installed
-    // a 192-symbol non-DMA copy instead. That copy refills mid-frame; the
-    // gap is a WS2812 reset, so only the left ear latches and the right ear
-    // (indices 9..17) stays dark while led_refresh still runs.
+    // ESP-IDF splits this block across two DMA ping-pong nodes and clocks
+    // the first node out before the second is filled. 512 symbols is only
+    // 256 per node, which ends during the right ear; the gap is a WS2812
+    // reset, so pixels 9..17 stay dark even though the log says dma=1.
+    // Ask for 1024 so each node holds the whole 18-LED frame.
     const std::size_t dma_largest = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
     const NekomimiRmtPlan plan = plan_nekomimi_rmt(dma_largest);
     ESP_LOGI(kTag, "dma largest=%u need=%u", static_cast<unsigned>(dma_largest),

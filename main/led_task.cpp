@@ -74,6 +74,22 @@ void paint(board::LedStrip& strip, std::size_t begin, std::size_t end, std::uint
     }
 }
 
+#if CONFIG_GROKCHAN_DIAG
+// One colour on one index range, the rest dark, held long enough to see.
+void diag_hold(board::LedStrip& strip, std::size_t n, std::size_t begin, std::size_t end, std::uint8_t r,
+               std::uint8_t g, std::uint8_t b, const char* which) {
+    for (std::size_t i = 0; i < n; ++i) {
+        strip.set(i, 0, 0, 0);
+    }
+    const std::size_t last = end < n ? end : n;
+    paint(strip, begin, last, r, g, b);
+    (void)strip.show();
+    ESP_LOGI(kTag, "diag self-test: %s pixels %u-%u rgb=%u,%u,%u for 700 ms (strip size %u)", which,
+             static_cast<unsigned>(begin), static_cast<unsigned>(end - 1), r, g, b, static_cast<unsigned>(n));
+    vTaskDelay(pdMS_TO_TICKS(700));
+}
+#endif
+
 void led_task_entry(void* arg) {
     auto& args = *static_cast<LedTaskArgs*>(arg);
     auto& strip = *args.strip;
@@ -89,6 +105,15 @@ void led_task_entry(void* arg) {
     // (indices 9..17 when the chain is 18). It changes colour only while
     // the bot is speaking. A 2-LED strip uses index 1 for that ear.
     const std::size_t right = n < 2 ? n : n / 2;
+#if CONFIG_GROKCHAN_DIAG
+    // Wiring check, before the animation loop. Left red, then right blue.
+    diag_hold(strip, n, 0, 9, 255, 0, 0, "left ear");
+    diag_hold(strip, n, 9, 18, 0, 0, 255, "right ear");
+    for (std::size_t i = 0; i < n; ++i) {
+        strip.set(i, 0, 0, 0);
+    }
+    (void)strip.show();
+#endif
     std::uint32_t next_hue_ms = 0;
     std::uint8_t hue = 0;
     bool was_talking = false;
@@ -109,6 +134,27 @@ void led_task_entry(void* arg) {
             hue = static_cast<std::uint8_t>(esp_random());
             next_hue_ms = now_ms + kTalkColorMs;
         }
+        std::uint8_t talk_r = 0, talk_g = 0, talk_b = 0;
+        if (talking) {
+            hue_to_rgb(hue, talk_r, talk_g, talk_b);
+        }
+#if CONFIG_GROKCHAN_DIAG
+        if (talking != was_talking) {
+            if (talking && fx == groki_motion::DanceLed::None) {
+                const std::uint8_t talk_gain_now = bright < 64 ? 64 : bright;
+                ESP_LOGI(kTag,
+                         "speaking LEDs start: pixels %u-%u rgb=%u,%u,%u gain=%u (voice Speaking, not a dance)",
+                         static_cast<unsigned>(right), static_cast<unsigned>(n - 1), scale8(talk_r, talk_gain_now),
+                         scale8(talk_g, talk_gain_now), scale8(talk_b, talk_gain_now), talk_gain_now);
+            } else if (talking) {
+                ESP_LOGI(kTag, "speaking LEDs held: dance fx=%u owns the strip, pixels 0-%u",
+                         static_cast<unsigned>(fx), static_cast<unsigned>(n - 1));
+            } else {
+                ESP_LOGI(kTag, "speaking LEDs stop: pixels %u-%u cleared", static_cast<unsigned>(right),
+                         static_cast<unsigned>(n - 1));
+            }
+        }
+#endif
         was_talking = talking;
 
         // Right half is the right ear (indices 9..17 on the 18-LED chain).
@@ -131,9 +177,8 @@ void led_task_entry(void* arg) {
         } else {
             paint(strip, 0, right, scale8(255, bright), scale8(255, bright), scale8(220, bright));
             if (talking) {
-                std::uint8_t r = 0, g = 0, b = 0;
-                hue_to_rgb(hue, r, g, b);
-                paint(strip, right, n, scale8(r, talk_gain), scale8(g, talk_gain), scale8(b, talk_gain));
+                paint(strip, right, n, scale8(talk_r, talk_gain), scale8(talk_g, talk_gain),
+                      scale8(talk_b, talk_gain));
             } else {
                 paint(strip, right, n, 0, 0, 0);
             }

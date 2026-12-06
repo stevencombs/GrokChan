@@ -8,28 +8,30 @@
 #include <cstdint>
 
 using stackchan::board::kNekomimiDmaBytes;
+using stackchan::board::kNekomimiDmaSymbols;
 using stackchan::board::kNekomimiFrameSymbols;
 using stackchan::board::plan_nekomimi_rmt;
 using stackchan::board::rmt_symbols_cover_right_ear;
 
 int main() {
-    // 192 symbols is 8 LEDs. That was the non-DMA fallback: the refill gap
-    // reset the strip after the left ear, so the right ear never latched.
+    // A 512-symbol DMA block is what the previous firmware logged
+    // ("symbols=512 dma=1"). The driver still ping-pongs at 256 symbols,
+    // which is short of one 18-LED frame, so the right ear never latches.
+    CHECK(!rmt_symbols_cover_right_ear(512));
     CHECK(!rmt_symbols_cover_right_ear(192));
     CHECK(!rmt_symbols_cover_right_ear(48));
-    CHECK(rmt_symbols_cover_right_ear(18 * 24));
-    CHECK(rmt_symbols_cover_right_ear(kNekomimiFrameSymbols));
+    CHECK(kNekomimiFrameSymbols >= 18 * 24);
+    CHECK(rmt_symbols_cover_right_ear(kNekomimiDmaSymbols));
+    CHECK(kNekomimiDmaSymbols == 1024);
 
-    // Post-httpd leftover in the old 12–14.5 KB dead zone is enough for one
-    // full DMA frame. The old heuristic skipped DMA there.
     const auto leftover = plan_nekomimi_rmt(13 * 1024);
     CHECK(leftover.transmits_right_ear);
     CHECK(leftover.dma);
-    CHECK(leftover.symbols == kNekomimiFrameSymbols);
+    CHECK(leftover.symbols == 1024);
 
     const auto plenty = plan_nekomimi_rmt(20 * 1024);
     CHECK(plenty.transmits_right_ear);
-    CHECK(plenty.symbols == 512);
+    CHECK(plenty.symbols == 1024);
 
     const auto short_block = plan_nekomimi_rmt(kNekomimiDmaBytes - 1);
     CHECK(!short_block.transmits_right_ear);
