@@ -34,6 +34,10 @@ public:
                                                              std::string_view output_json) override;
     tl::expected<void, ConversationError> cancel_response() override;
     tl::expected<void, ConversationError> request_attention() override;
+    // Ask the live session to speak `text` exactly, in the voice already set
+    // on the session. Does not change the voice. Fails with InvalidState when
+    // a response is already being generated.
+    tl::expected<void, ConversationError> speak_verbatim(std::string_view text);
     ConversationState state() const override;
     std::uint32_t tx_evicted_chunks() const override;
 

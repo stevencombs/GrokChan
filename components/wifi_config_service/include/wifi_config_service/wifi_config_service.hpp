@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <string_view>
 #include <vector>
 
 #include <config_service/config_service.hpp>
@@ -192,13 +193,35 @@ void set_camera_reg_sink(CameraRegSink sink);
 // belongs in a separate task spawned by the sink itself, NOT in the
 // handler thread, because the next POST will block while we're synthesising.
 //
-// Empty `MCP_API_TOKEN` (Kconfig) disables the endpoints regardless of
-// whether sinks are registered.
+// An empty bearer (NVS mcp token and CONFIG_MCP_API_TOKEN both empty)
+// disables the endpoints: handlers answer 404.
 
-// `POST /mcp/say` — speak kana text. Implementation must enqueue or spawn
-// — returning means "scheduled", not "spoken".
-using McpSayKanaSink = std::function<void(std::string_view kana)>;
-void set_mcp_say_kana_sink(McpSayKanaSink sink);
+// Result of `POST /mcp/say`. The handler maps this onto HTTP status.
+enum class McpSayOutcome : std::uint8_t {
+    Accepted,     // xAI session will speak it on the next loop
+    Queued,       // xAI session is mid-turn; spoken when playback drains
+    Busy,         // a scripted line is already waiting → 409
+    Unavailable,  // no xAI session and the text is not kana → 503
+    Jtts,         // kana fallback; the on-device engine was started
+    BadRequest,   // body or expression rejected → 400
+};
+
+// `body` is the raw POST body (plain text, or JSON with text / expression /
+// speaker). `expression` and `speaker` are the query-string values, used
+// when the body does not carry them.
+struct McpSayRequest {
+    std::string_view body;
+    std::string_view expression;
+    std::string_view speaker;
+};
+
+struct McpSayResult {
+    McpSayOutcome outcome{McpSayOutcome::BadRequest};
+    const char* error{nullptr}; // static text for a 400 body
+};
+
+using McpSaySink = std::function<McpSayResult(const McpSayRequest&)>;
+void set_mcp_say_sink(McpSaySink sink);
 
 // LT timekeeper config JSON (live-apply, same contract as the BLE side's
 // LtConfigSink). POST /api/lt-config delivers the raw JSON here.

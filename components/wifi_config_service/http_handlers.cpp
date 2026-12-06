@@ -142,7 +142,7 @@ HmmVoiceSink g_hmm_voice_sink = nullptr;
 HmmVoiceStatusGetter g_hmm_voice_status_getter = nullptr;
 CameraCaptureSink g_camera_capture_sink = nullptr;
 CameraRegSink g_camera_reg_sink = nullptr;
-McpSayKanaSink g_mcp_say_sink = nullptr;
+McpSaySink g_mcp_say_sink = nullptr;
 LtConfigSink g_lt_config_sink = nullptr;
 McpExpressionSink g_mcp_expression_sink = nullptr;
 McpBalloonSink g_mcp_balloon_sink = nullptr;
@@ -704,6 +704,8 @@ esp_err_t handle_mcp_token_post(httpd_req_t* req)
     std::string body;
     if (read_body_str(req, body, 128) != ESP_OK) return ESP_OK;
     // Apply now: update the MCP auth cache g_mcp_active_token live (an empty body disables it).
+    // Log only whether a token is present. The value stays out of the log.
+    ESP_LOGI(kTag, "mcp token: set=%s", body.empty() ? "no" : "yes");
     xSemaphoreTake(g_mutex, portMAX_DELAY);
     g_mcp_active_token = body;
     xSemaphoreGive(g_mutex);
@@ -1472,14 +1474,14 @@ esp_err_t handle_hmm_voice_clear_post(httpd_req_t* req)
 
 // --- /mcp/* (Claude Code Channel adapter API, Bearer-auth) -------------
 //
-// Designed for exposure via Cloudflare Tunnel. Every request must carry
-// `Authorization: Bearer <CONFIG_MCP_API_TOKEN>`. An empty Kconfig token
-// disables the entire namespace (handlers respond 404), so the tunnel can
-// stay wired up while the firmware ships with no live endpoint.
+// Designed for exposure via Cloudflare Tunnel or the LAN. Every request must
+// carry `Authorization: Bearer <token>`. The token comes from NVS (the Wi-Fi
+// settings page) and falls back to CONFIG_MCP_API_TOKEN when NVS is empty.
+// Both empty disables the namespace (handlers respond 404).
 //
-// Body convention: POST endpoints take a plain UTF-8 body (the value IS the
-// body, no JSON wrapper — same pattern as the existing /api/* endpoints).
-// GET /mcp/state returns JSON.
+// Body convention: most POST endpoints take a plain UTF-8 body. POST /mcp/say
+// also accepts a JSON object {"text","expression","speaker"}. GET /mcp/state
+// returns JSON.
 
 constexpr std::size_t kMaxMcpSayBytes = 1024;        // ~340 hiragana (UTF-8 3 B/char)
 constexpr std::size_t kMaxMcpExpressionBytes = 16;   // longest name is "sleepy"
@@ -1522,17 +1524,62 @@ esp_err_t mcp_gate(httpd_req_t* req)
     return ESP_OK;
 }
 
+std::string mcp_query_param(httpd_req_t* req, const char* key, std::size_t cap)
+{
+    char query[192];
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) != ESP_OK) {
+        return {};
+    }
+    char value[80];
+    if (cap > sizeof(value)) {
+        cap = sizeof(value);
+    }
+    if (httpd_query_key_value(query, key, value, cap) != ESP_OK) {
+        return {};
+    }
+    return std::string{value};
+}
+
+esp_err_t send_say_json(httpd_req_t* req, const char* status, const char* body)
+{
+    if (status != nullptr) {
+        httpd_resp_set_status(req, status);
+    }
+    return send_json(req, body);
+}
+
 esp_err_t handle_mcp_say_post(httpd_req_t* req)
 {
     if (mcp_gate(req) != ESP_OK) return ESP_OK;
     std::string text;
     if (read_body_str(req, text, kMaxMcpSayBytes) != ESP_OK) return ESP_OK;
+    const std::string expression = mcp_query_param(req, "expression", 32);
+    const std::string speaker = mcp_query_param(req, "speaker", 65);
     xSemaphoreTake(g_mutex, portMAX_DELAY);
-    McpSayKanaSink sink = g_mcp_say_sink;
+    McpSaySink sink = g_mcp_say_sink;
     xSemaphoreGive(g_mutex);
     if (!sink) return send_error(req, "503 Service Unavailable", "say sink not registered");
-    sink(text);
-    return send_json(req, R"({"ok":true})");
+    const McpSayResult result = sink(McpSayRequest{text, expression, speaker});
+    switch (result.outcome) {
+    case McpSayOutcome::Accepted:
+        return send_say_json(req, nullptr, R"({"ok":true,"engine":"xai","queued":false})");
+    case McpSayOutcome::Queued:
+        return send_say_json(req, nullptr, R"({"ok":true,"engine":"xai","queued":true})");
+    case McpSayOutcome::Jtts:
+        return send_say_json(req, nullptr, R"({"ok":true,"engine":"jtts","queued":false})");
+    case McpSayOutcome::Busy:
+        return send_say_json(req, "409 Conflict", R"({"ok":false,"error":"busy"})");
+    case McpSayOutcome::Unavailable:
+        return send_say_json(req, "503 Service Unavailable",
+                             R"({"ok":false,"error":"voice session unavailable"})");
+    case McpSayOutcome::BadRequest: {
+        const char* message = result.error != nullptr ? result.error : "bad request";
+        char body[96];
+        std::snprintf(body, sizeof(body), R"({"ok":false,"error":"%s"})", message);
+        return send_say_json(req, "400 Bad Request", body);
+    }
+    }
+    return send_say_json(req, "500 Internal Server Error", R"({"ok":false,"error":"say failed"})");
 }
 
 esp_err_t handle_mcp_expression_post(httpd_req_t* req)
@@ -1825,13 +1872,9 @@ void register_handlers(httpd_handle_t server, const config::DeviceConfig& curren
     g_mcp_active_token = current.mcp_api_token;
     if (g_mcp_active_token.empty() && CONFIG_MCP_API_TOKEN[0] != '\0') {
         g_mcp_active_token = CONFIG_MCP_API_TOKEN;
-        ESP_LOGI(kTag, "mcp token: NVS empty, using CONFIG_MCP_API_TOKEN fallback");
-    } else if (!g_mcp_active_token.empty()) {
-        ESP_LOGI(kTag, "mcp token: NVS (%u bytes)",
-                 static_cast<unsigned>(g_mcp_active_token.size()));
-    } else {
-        ESP_LOGI(kTag, "mcp token: none → /mcp/* will answer 404");
     }
+    // Presence only. The token value is never written to the log.
+    ESP_LOGI(kTag, "mcp token: set=%s", g_mcp_active_token.empty() ? "no" : "yes");
 
     add(server, "/",                    HTTP_GET,  handle_root_get);
     add(server, "/api/status",          HTTP_GET,  handle_status_get);
@@ -2100,7 +2143,7 @@ void set_camera_reg_sink(CameraRegSink sink)
     g_camera_reg_sink = std::move(sink);
     xSemaphoreGive(g_mutex);
 }
-void set_mcp_say_kana_sink(McpSayKanaSink sink)
+void set_mcp_say_sink(McpSaySink sink)
 {
     if (g_mutex == nullptr) { g_mcp_say_sink = std::move(sink); return; }
     xSemaphoreTake(g_mutex, portMAX_DELAY);

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BSL-1.0
 
 #include "conversation_task.hpp"
+#include "settings_sinks.hpp"
 #include "wifi_sta.hpp"
 
 #include <algorithm>
@@ -32,8 +33,11 @@
 #include "conversation/head_command.hpp"
 #include "conversation/metrics.hpp"
 #include "conversation/openai_realtime_client.hpp"
+#include "conversation/retrobot_persona.hpp"
+#include "conversation/scripted_say.hpp"
 #include "conversation/wake_phrase.hpp"
 #include "conversation/xai_realtime_client.hpp"
+#include "wifi_config_service/mcp_events.hpp"
 #include "conversation/xiaozhi_client.hpp"
 #include "led_runtime.hpp"
 #include "utf8.hpp"
@@ -324,6 +328,7 @@ public:
             if (state_.audio_stream_active.load(std::memory_order_acquire)) {
                 if (local_ != Local::Yielded) {
                     ESP_LOGI(kTag, "yielding to BLE audio stream — stopping conversation");
+                    complete_scripted_say(local_ == Local::Speaking || !assistant_pcm_.empty());
                     M5.Mic.end();
                     M5.Speaker.end();
                     state_.face.mouth_open.store(0.0f, std::memory_order_relaxed);
@@ -395,23 +400,26 @@ private:
     // ---- session lifecycle -------------------------------------------------
 
     std::string xai_instructions() const {
-        std::string text = "You are retro bot, a small desktop robot. "
-                           "You are friendly and you keep every reply short enough to say aloud. "
-                           "Always speak English. Never speak Chinese or Japanese. "
-                           "Speak the answer yourself. A tool call does not replace speaking. "
-                           "You look up weather, news, and other facts with web search on this robot. "
-                           "Stay quiet until the user says retro bot or taps your screen. "
-                           "Do not introduce yourself. Never say your name unless they ask who you are. "
-                           "A wake phrase or a screen tap is not a question. Wait for what they want, then answer. "
-                           "After they start a conversation, keep talking with them until they tap the screen again. "
-                           "When the user asks to change the volume, call set_volume, then say the new level. "
-                           "When the user asks you to look a certain way, call set_expression. "
-                           "The names are neutral, happy, sad, angry, doubt, confused, surprised, and sleepy. "
-                           "The face holds for a few seconds, then returns to neutral. ";
+        // retroBot's identity lives in retrobot_persona.hpp. Wake, tools,
+        // English-only, and the clock stay here so a persona edit cannot drop them.
+        std::string text = conv::retrobot_session_persona();
+        text +=
+            " Always speak English. Never speak Chinese or Japanese. "
+            "Speak the answer yourself. A tool call does not replace speaking. "
+            "You look up weather, news, and other facts with web search on this robot. "
+            "Stay quiet until the user says retro bot or taps your screen. "
+            "Do not introduce yourself. Never say your name unless they ask who you are. "
+            "A wake phrase or a screen tap is not a question. Wait for what they want, then answer. "
+            "After they start a conversation, keep talking with them until they tap the screen again. "
+            "When the user asks to change the volume, call set_volume, then say the new level. "
+            "When the user asks you to look a certain way, call set_expression. "
+            "The names are neutral, happy, sad, angry, doubt, confused, surprised, and sleepy. "
+            "The face holds for a few seconds, then returns to neutral. ";
         if (!system_prompt_.empty()) {
-            text = system_prompt_ + " Always speak English. Never speak Chinese. " +
-                   "When the user asks you to look a certain way, call set_expression "
-                   "(neutral, happy, sad, angry, doubt, confused, surprised, sleepy). ";
+            text += system_prompt_;
+            text += " Always speak English. Never speak Chinese or Japanese. "
+                    "When the user asks you to look a certain way, call set_expression "
+                    "(neutral, happy, sad, angry, doubt, confused, surprised, sleepy). ";
         }
         text += eastern_clock_sentence();
         return text;
@@ -548,6 +556,7 @@ private:
     // exponential backoff counter bump, but still go through the standard
     // reconnect flow (teardown old client + dma settle + connect).
     void recover_after_error(bool from_failure = true) {
+        complete_scripted_say(local_ == Local::Speaking || !assistant_pcm_.empty());
         if (from_failure) {
             ++consecutive_recover_failures_;
             // capped at 30 s. After the n-th failure the backoff is 500 ms × 2^(n-1), i.e.
@@ -740,6 +749,7 @@ private:
     }
 
     void close_voice_session() {
+        complete_scripted_say(true);
         discard_reply_ = true;
         drop_reply_until_ms_ = now_ms() + 2000;
         clear_awake();
@@ -758,17 +768,128 @@ private:
         }
     }
 
+    // Publish the phase the /mcp/say mailbox should use. A queued line stays
+    // put while the session is down (reconnect, BLE yield) and is spoken once
+    // we are listening again. Only a build with no xAI client drops it.
+    void note_say_phase() {
+        if (xai_ == nullptr) {
+            conv::scripted_say_set_phase(conv::SayPhase::Down);
+            if (auto job = conv::scripted_say_abandon()) {
+                ESP_LOGW(kTag, "scripted say dropped speaker=%s chars=%u",
+                         conv::say_log_label(job->speaker).c_str(), static_cast<unsigned>(job->text.size()));
+                if (job->kana) {
+                    settings_sinks::say_kana(job->text);
+                } else {
+                    stackchan::wifi_config::mcp_events::publish_say_done();
+                }
+            }
+            return;
+        }
+        const bool session_up = state_.conv.active.load(std::memory_order_relaxed) && local_ != Local::Yielded &&
+                                local_ != Local::Init;
+        if (!session_up) {
+            conv::scripted_say_set_phase(conv::SayPhase::Down);
+            return;
+        }
+        if (local_ == Local::Listening && !user_speaking_ && !scripted_inflight_) {
+            conv::scripted_say_set_phase(conv::SayPhase::Ready);
+        } else {
+            conv::scripted_say_set_phase(conv::SayPhase::Busy);
+        }
+    }
+
+    // Inject one queued English (or kana) line into the live xAI session.
+    // Returns true when a job was taken, so the mic stays off for this turn.
+    bool maybe_dispatch_scripted_say() {
+        if (xai_ == nullptr || scripted_inflight_) {
+            return false;
+        }
+        conv::SayJob job;
+        if (!conv::scripted_say_take(job)) {
+            return false;
+        }
+        conv::scripted_say_set_phase(conv::SayPhase::Busy);
+        const std::string label = conv::say_log_label(job.speaker);
+        if (M5.Mic.isRecording() != 0) {
+            M5.Mic.end();
+            vTaskDelay(kI2sSettle);
+        }
+        user_speaking_ = false;
+        hold_for_wake_ = false;
+        const auto sent = xai_->speak_verbatim(job.text);
+        if (!sent) {
+            ESP_LOGW(kTag, "scripted say send failed speaker=%s chars=%u", label.c_str(),
+                     static_cast<unsigned>(job.text.size()));
+            if (job.kana) {
+                settings_sinks::say_kana(job.text);
+            } else {
+                stackchan::wifi_config::mcp_events::publish_say_done();
+            }
+            enter_listening();
+            return true;
+        }
+        scripted_inflight_ = true;
+        scripted_kana_ = job.kana;
+        scripted_text_ = std::move(job.text);
+        assistant_pcm_.clear();
+        pending_chunks_.clear();
+        audio_complete_ = false;
+        assistant_text_.clear();
+        discard_reply_ = false;
+        hold_for_wake_ = false;
+        set_local(Local::Thinking);
+        thinking_since_ms_ = now_ms();
+        thinking_face_released_ = false;
+        ESP_LOGI(kTag, "scripted say started speaker=%s chars=%u", label.c_str(),
+                 static_cast<unsigned>(scripted_text_.size()));
+        return true;
+    }
+
+    // `played` means audio reached the speaker (or the user interrupted it).
+    // A line that produced no audio falls back to jtts when it is kana.
+    void complete_scripted_say(bool played) {
+        if (!scripted_inflight_) {
+            return;
+        }
+        scripted_inflight_ = false;
+        const bool kana = scripted_kana_;
+        std::string text = std::move(scripted_text_);
+        scripted_text_.clear();
+        scripted_kana_ = false;
+        if (!played && kana && !text.empty()) {
+            ESP_LOGW(kTag, "scripted say fell back to jtts chars=%u", static_cast<unsigned>(text.size()));
+            settings_sinks::say_kana(text);
+            return;
+        }
+        if (!played) {
+            ESP_LOGW(kTag, "scripted say produced no audio");
+        }
+        stackchan::wifi_config::mcp_events::publish_say_done();
+    }
+
     void service_state() {
         expire_drop_reply();
         maybe_screen_wake();
+        note_say_phase();
         switch (local_) {
         case Local::Init:
             vTaskDelay(pdMS_TO_TICKS(20));
             break;
         case Local::Listening:
-            service_mic();
+            if (!maybe_dispatch_scripted_say()) {
+                service_mic();
+            }
             break;
         case Local::Thinking:
+            // A scripted line that never produces audio must still finish,
+            // or a caller waiting on say_done sits there forever.
+            if (scripted_inflight_ && assistant_pcm_.empty() && now_ms() - thinking_since_ms_ > 15000) {
+                ESP_LOGW(kTag, "scripted say timed out waiting for audio");
+                (void)client_->cancel_response();
+                complete_scripted_say(false);
+                enter_listening();
+                break;
+            }
             // Asleep turns are buffered until the transcript shows the wake
             // phrase. Keep uploading audio so the rest of "retro bot" still
             // reaches the server while that transcript is in flight.
@@ -892,6 +1013,7 @@ private:
 
     void barge_in() {
         ESP_LOGI(kTag, "barge-in: user touched the head, interrupting reply");
+        complete_scripted_say(true);
         M5.Speaker.stop();
         (void)client_->cancel_response();
         log_playback_metrics();
@@ -942,6 +1064,7 @@ private:
         // Drop any barge-in tap that arrived during the just-finished turn so it
         // can't immediately re-trigger now that we're listening again.
         state_.barge_in_request.store(false, std::memory_order_relaxed);
+        user_speaking_ = false;
         // Prime the 2-deep mic queue.
         {
             DiagSpan mic0{DiagOwner::Conv, DiagStage::ListenMic0Enter, DiagStage::ListenMic0Exit, "listen_mic0", false};
@@ -1023,6 +1146,7 @@ private:
         // screen tap, or until this idle window runs out.
         if (awake_until_ms_ != 0)
             mark_awake();
+        complete_scripted_say(true);
         enter_listening();
     }
 
@@ -1119,6 +1243,7 @@ private:
 
         case conv::ConversationEventType::SpeechStarted:
             ESP_LOGI(kTag, "user speech started");
+            user_speaking_ = true;
             state_.note_face_activity();
             // The user is actually talking to us — this is the listening
             // window. SpeechStopped flips Local to Thinking which overwrites
@@ -1128,6 +1253,10 @@ private:
 
         case conv::ConversationEventType::SpeechStopped:
             ESP_LOGI(kTag, "user speech stopped");
+            user_speaking_ = false;
+            if (scripted_inflight_) {
+                break;
+            }
             if (local_ == Local::Listening) {
                 set_local(Local::Thinking);
                 thinking_since_ms_ = now_ms();
@@ -1219,8 +1348,10 @@ private:
             break;
 
         case conv::ConversationEventType::AssistantAudioChunk:
-            if (discard_reply_)
+            if (discard_reply_ && !scripted_inflight_)
                 break;
+            if (scripted_inflight_)
+                hold_for_wake_ = false;
             // A reply can start before speech_stopped (screen tap, or the
             // server beginning audio while we are still marked Listening).
             // Accept those chunks, or the speaker stays silent.
@@ -1228,7 +1359,7 @@ private:
                 set_local(Local::Thinking);
                 thinking_since_ms_ = now_ms();
                 thinking_face_released_ = false;
-                if (!session_awake())
+                if (!session_awake() && !scripted_inflight_)
                     hold_for_wake_ = true;
             }
             // Ignore late chunks for a turn we already abandoned (barge-in).
@@ -1252,7 +1383,7 @@ private:
         case conv::ConversationEventType::AssistantAudioDone:
             // Stay discarded until response.done. Clearing the flag here let
             // a cancelled greeting's done-event end the next tap.
-            if (discard_reply_)
+            if (discard_reply_ && !scripted_inflight_)
                 break;
             // A tool-only turn emits audio.done with no samples. Marking the
             // reply complete there made the spoken follow-up get cut off
@@ -1280,13 +1411,23 @@ private:
             break;
 
         case conv::ConversationEventType::ToolCallRequested:
+            if (scripted_inflight_) {
+                ESP_LOGW(kTag, "scripted say ignored a tool call");
+                (void)client_->cancel_response();
+                if (local_ != Local::Speaking && assistant_pcm_.empty()) {
+                    complete_scripted_say(false);
+                    if (local_ != Local::Listening)
+                        enter_listening();
+                }
+                break;
+            }
             if (ev.tool_call) {
                 dispatch_tool(*ev.tool_call);
             }
             break;
 
         case conv::ConversationEventType::ResponseDone:
-            if (discard_reply_) {
+            if (discard_reply_ && !scripted_inflight_) {
                 discard_reply_ = false;
                 drop_reply_until_ms_ = 0;
                 assistant_pcm_.clear();
@@ -1309,6 +1450,8 @@ private:
                 thinking_face_released_ = false;
             } else if (local_ == Local::Thinking && assistant_pcm_.empty()) {
                 // Text-only or empty turn: nothing will switch us to Speaking.
+                if (scripted_inflight_)
+                    complete_scripted_say(false);
                 enter_listening();
             }
             break;
@@ -1325,6 +1468,11 @@ private:
                 recover_after_error();
             } else {
                 ESP_LOGW(kTag, "server error (non-fatal): %s", ev.text.c_str());
+                if (scripted_inflight_ && local_ != Local::Speaking && assistant_pcm_.empty()) {
+                    complete_scripted_say(false);
+                    if (local_ != Local::Listening)
+                        enter_listening();
+                }
             }
             break;
         }
@@ -1640,6 +1788,14 @@ private:
     // True after a tap until fresh audio arrives. A response.done from a
     // cancelled turn must not drop us out of Thinking first.
     bool await_fresh_audio_{false};
+    // Server VAD has opened a user turn that has not closed yet. A scripted
+    // say waits instead of talking over it.
+    bool user_speaking_{false};
+    // /mcp/say line injected into the live xAI session. Playback uses the
+    // same speaker, mouth, and speech-LED path as a normal reply.
+    bool scripted_inflight_{false};
+    bool scripted_kana_{false};
+    std::string scripted_text_;
 
     static constexpr std::uint32_t kAwakeWindowMs = 120000;
     std::string wake_fragment_;

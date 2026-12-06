@@ -381,9 +381,9 @@ void set_camera_reg_sink(CameraRegSink sink)
     http::set_camera_reg_sink(std::move(sink));
 }
 
-void set_mcp_say_kana_sink(McpSayKanaSink sink)
+void set_mcp_say_sink(McpSaySink sink)
 {
-    http::set_mcp_say_kana_sink(std::move(sink));
+    http::set_mcp_say_sink(std::move(sink));
 }
 
 void set_lt_config_sink(LtConfigSink sink)

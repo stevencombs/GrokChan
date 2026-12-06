@@ -36,8 +36,9 @@ void say_kana(std::string_view kana_utf8);
 void set_speaker_base_volume(std::uint8_t base);
 
 // jtts options used by the settings-page test-speak buttons (BLE chr 0x2d +
-// /api/jtts-say) and /mcp/say. Cached from cfg.jtts_config_json at boot so
-// the test voice matches the demo_loop babble voice.
+// /api/jtts-say) and by /mcp/say when the text is kana and the xAI session
+// is down. Cached from cfg.jtts_config_json at boot so the test voice matches
+// the demo_loop babble voice.
 void set_say_options(const stackchan::jtts::Options& opts);
 
 // Live-apply the user's speaker_volume_pct (0..200) to the M5.Speaker

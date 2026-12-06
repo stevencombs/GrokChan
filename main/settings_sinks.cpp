@@ -8,6 +8,7 @@
 
 #include <cstdio>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -21,6 +22,7 @@
 
 #include "avatar/expression.hpp"
 #include "avatar/expression_names.hpp"
+#include "conversation/scripted_say.hpp"
 #include "config_service/config_service.hpp"
 #include "config_service/config_store.hpp"
 #include "config_service/settings_registry.hpp"
@@ -482,8 +484,61 @@ void register_mcp_sinks()
             g_state->set_lt_config(json);
     });
 
-    stackchan::wifi_config::set_mcp_say_kana_sink(
-        [](std::string_view kana_utf8) { start_say_worker(kana_utf8); });
+    stackchan::wifi_config::set_mcp_say_sink([](const stackchan::wifi_config::McpSayRequest& req) {
+        using stackchan::wifi_config::McpSayOutcome;
+        using stackchan::wifi_config::McpSayResult;
+        const auto parsed =
+            stackchan::conversation::parse_say_body(req.body, req.expression, req.speaker);
+        if (parsed.error != nullptr) {
+            return McpSayResult{McpSayOutcome::BadRequest, parsed.error};
+        }
+        std::optional<stackchan::avatar::Expression> face;
+        if (!parsed.expression.empty()) {
+            std::string name = parsed.expression;
+            for (char& c : name) {
+                if (c >= 'A' && c <= 'Z') {
+                    c = static_cast<char>(c - 'A' + 'a');
+                }
+            }
+            face = stackchan::avatar::expression_from_name(name);
+            if (!face.has_value()) {
+                return McpSayResult{McpSayOutcome::BadRequest, "unknown expression"};
+            }
+        }
+        stackchan::conversation::SayJob job;
+        job.text = parsed.text;
+        job.speaker = parsed.speaker;
+        job.kana = stackchan::conversation::is_kana_utterance(parsed.text);
+        const auto accept = stackchan::conversation::scripted_say_submit(std::move(job));
+        const bool will_speak = accept == stackchan::conversation::SayAccept::PlayNow ||
+                                accept == stackchan::conversation::SayAccept::Queued ||
+                                accept == stackchan::conversation::SayAccept::Jtts;
+        if (will_speak && face.has_value() && g_state != nullptr) {
+            g_state->face.expression.store(static_cast<int>(*face), std::memory_order_relaxed);
+            g_state->note_face_activity();
+        }
+        const std::string label = stackchan::conversation::say_log_label(parsed.speaker);
+        const auto chars = static_cast<unsigned>(parsed.text.size());
+        switch (accept) {
+        case stackchan::conversation::SayAccept::PlayNow:
+            ESP_LOGI(kTag, "mcp say engine=xai queued=no speaker=%s chars=%u", label.c_str(), chars);
+            return McpSayResult{McpSayOutcome::Accepted, nullptr};
+        case stackchan::conversation::SayAccept::Queued:
+            ESP_LOGI(kTag, "mcp say engine=xai queued=yes speaker=%s chars=%u", label.c_str(), chars);
+            return McpSayResult{McpSayOutcome::Queued, nullptr};
+        case stackchan::conversation::SayAccept::Busy:
+            ESP_LOGI(kTag, "mcp say busy speaker=%s chars=%u", label.c_str(), chars);
+            return McpSayResult{McpSayOutcome::Busy, nullptr};
+        case stackchan::conversation::SayAccept::Jtts:
+            ESP_LOGI(kTag, "mcp say engine=jtts speaker=%s chars=%u", label.c_str(), chars);
+            start_say_worker(parsed.text);
+            return McpSayResult{McpSayOutcome::Jtts, nullptr};
+        case stackchan::conversation::SayAccept::Unavailable:
+            ESP_LOGI(kTag, "mcp say unavailable speaker=%s chars=%u", label.c_str(), chars);
+            return McpSayResult{McpSayOutcome::Unavailable, nullptr};
+        }
+        return McpSayResult{McpSayOutcome::BadRequest, "bad request"};
+    });
     // Settings-page "speak this" test buttons — same body as /mcp/say
     // but gated by the page's existing auth (BLE session crypto or
     // HTTP Basic) instead of the MCP token, so the owner can test
