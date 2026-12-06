@@ -15,8 +15,13 @@ CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 # their CMakeLists / the project CMakeLists to keep the 30 fps loop fast.
 CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 
-# Logging.
+# Logging. Runtime level stays INFO. The ceiling has to be above the default
+# or ESP_LOGD is compiled out and esp_log_level_set(DEBUG) does nothing.
+# The xAI client raises esp-tls / transport_ws / websocket_client to DEBUG
+# for the first two connect attempts only.
 CONFIG_LOG_DEFAULT_LEVEL_INFO=y
+# CONFIG_LOG_MAXIMUM_EQUALS_DEFAULT is not set
+CONFIG_LOG_MAXIMUM_LEVEL_DEBUG=y
 
 # Main task (runs app_main → demo_loop forever, incl. jtts babble synthesis).
 # Measured peak use is ~3.9 KiB (diag_stack_hwm 2026-06-12: HWM=8432 of

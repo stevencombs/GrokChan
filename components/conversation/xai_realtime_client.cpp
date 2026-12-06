@@ -8,7 +8,9 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <mutex>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 
@@ -35,6 +37,47 @@ constexpr const char* kTag = "xai-rt";
 
 // wss host + path. The model is appended as a query parameter.
 constexpr const char* kRealtimeUriPrefix = "wss://api.x.ai/v1/realtime?model=";
+constexpr const char* kRealtimeHost = "api.x.ai";
+constexpr int kRealtimePort = 443;
+constexpr const char* kRealtimePath = "/v1/realtime";
+
+void arm_connect_debug_logs() {
+    // ESP_LOGD in those components exists only because the compile ceiling
+    // is DEBUG. Leave them at INFO after the second attempt so the serial
+    // log is not stuck at DEBUG forever.
+    static int attempts = 0;
+    const esp_log_level_t level = attempts < 2 ? ESP_LOG_DEBUG : ESP_LOG_INFO;
+    esp_log_level_set("esp-tls", level);
+    esp_log_level_set("esp-tls-mbedtls", level);
+    esp_log_level_set("transport_base", level);
+    esp_log_level_set("transport_ws", level);
+    esp_log_level_set("websocket_client", level);
+    if (attempts < 2) {
+        ESP_LOGI(kTag, "connect attempt %d: debug logs on for esp-tls, transport_ws, websocket_client",
+                 attempts + 1);
+#if CONFIG_LOG_MAXIMUM_LEVEL < 4
+        ESP_LOGW(kTag,
+                 "esp-tls DEBUG is compiled out (maximum level %d). Remove the build sdkconfig so "
+                 "sdkconfig.defaults can raise the ceiling, then rebuild.",
+                 CONFIG_LOG_MAXIMUM_LEVEL);
+#endif
+    }
+    ++attempts;
+}
+
+bool model_is_public(std::string_view model) {
+    if (model.empty() || model.size() > 64) {
+        return false;
+    }
+    for (const char c : model) {
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' ||
+                        c == '_' || c == '-';
+        if (!ok) {
+            return false;
+        }
+    }
+    return true;
+}
 
 // Hot-path scratch sized for this many wire bytes per push_audio chunk.
 // At 8 kHz µ-law a 40 ms chunk is 320 bytes; 1024 leaves headroom for any
@@ -141,6 +184,28 @@ public:
         json_scratch_.assign(b64_cap + 128, '\0');
 
         const std::string uri = std::string{kRealtimeUriPrefix} + config_.model;
+        arm_connect_debug_logs();
+        time_t wall = 0;
+        time(&wall);
+        // Host, port, and path are fixed. The query is only the model name;
+        // log that when it is a public id, never a key or a raw header value.
+        if (model_is_public(config_.model)) {
+            ESP_LOGI(kTag,
+                     "ws scheme=wss host=%s port=%d path=%s model=%s timeout_ms=10000 "
+                     "transport=tls crt_bundle=1 task_stack=6144 keepalive=10/5/3 key_len=%u "
+                     "extra_hdr_bytes=%u time_unix=%lld",
+                     kRealtimeHost, kRealtimePort, kRealtimePath, config_.model.c_str(),
+                     static_cast<unsigned>(api_key_.size()), static_cast<unsigned>(config_.extra_headers.size()),
+                     static_cast<long long>(wall));
+        } else {
+            ESP_LOGI(kTag,
+                     "ws scheme=wss host=%s port=%d path=%s model_len=%u timeout_ms=10000 "
+                     "transport=tls crt_bundle=1 task_stack=6144 keepalive=10/5/3 key_len=%u "
+                     "extra_hdr_bytes=%u time_unix=%lld",
+                     kRealtimeHost, kRealtimePort, kRealtimePath, static_cast<unsigned>(config_.model.size()),
+                     static_cast<unsigned>(api_key_.size()), static_cast<unsigned>(config_.extra_headers.size()),
+                     static_cast<long long>(wall));
+        }
 
         esp_websocket_client_config_t cfg{};
         cfg.uri = uri.c_str();
@@ -559,7 +624,20 @@ private:
             on_websocket_data(data);
             break;
         case WEBSOCKET_EVENT_DISCONNECTED:
-            ESP_LOGW(kTag, "WEBSOCKET_EVENT_DISCONNECTED");
+            // abort_connection sets error_type before this event, so the
+            // TLS codes here are the ones esp_tls recorded. The websocket
+            // line's errno is often the stale EINPROGRESS from connect().
+            if (data != nullptr) {
+                const esp_websocket_error_codes_t& err = data->error_handle;
+                ESP_LOGW(kTag,
+                         "WEBSOCKET_EVENT_DISCONNECTED type=%d tls_err=%s (0x%x) mbedtls=%d flags=0x%x http=%d "
+                         "sock_errno=%d",
+                         static_cast<int>(err.error_type), esp_err_to_name(err.esp_tls_last_esp_err),
+                         static_cast<unsigned>(err.esp_tls_last_esp_err), err.esp_tls_stack_err,
+                         err.esp_tls_cert_verify_flags, err.esp_ws_handshake_status_code, err.esp_transport_sock_errno);
+            } else {
+                ESP_LOGW(kTag, "WEBSOCKET_EVENT_DISCONNECTED");
+            }
             set_state(ConversationState::Error);
             emit_error(ConversationError::NotConnected, "websocket disconnected");
             break;
