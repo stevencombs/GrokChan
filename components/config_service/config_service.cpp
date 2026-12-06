@@ -35,15 +35,15 @@ extern "C" void ble_store_config_init(void);
 
 namespace stackchan::config {
 
-// --- OperationMode 表示・選択ヘルパ (単一の情報源) -----------------------
+// --- OperationMode display and selection helpers (single source of truth) ---
 const char* operation_mode_label(OperationMode m)
 {
     switch (m) {
-    case OperationMode::MicLipSync:   return "麦克风口型";
-    case OperationMode::JttsRandom:   return "JTTS随机语音";
-    case OperationMode::Conversation: return "对话响应";
-    case OperationMode::AsrLocal:     return "本地语音识别";
-    case OperationMode::EspNowRemote: return "ESP-NOW遥控";
+    case OperationMode::MicLipSync:   return "Mic lip-sync";
+    case OperationMode::JttsRandom:   return "JTTS random";
+    case OperationMode::Conversation: return "Conversation";
+    case OperationMode::AsrLocal:     return "Local speech";
+    case OperationMode::EspNowRemote: return "ESP-NOW remote";
     }
     return "?";
 }
@@ -60,10 +60,11 @@ const char* operation_mode_short(OperationMode m)
     return "?";
 }
 
-// 選択可能モードの順序付きリスト (単一の情報源)。AsrLocal / EspNowRemote は
-// それぞれのビルド オプションが有効な時のみ含める。tap 循環と選択数は
-// 「有効なモードの並び」を辿るので、途中のモードが無効でも番号に穴が
-// 開かない (単純な modulo だと ASR 無効 + ESP-NOW 有効で 3 番を踏む)。
+// Ordered list of selectable modes (single source of truth). AsrLocal and
+// EspNowRemote are included only when their build options are on. Tap cycling
+// and the selectable count walk this list, so a disabled mode in the middle
+// does not leave a hole in the numbering (a plain modulo would land on slot 3
+// when ASR is off and ESP-NOW is on).
 namespace {
 constexpr OperationMode kSelectableModes[] = {
     OperationMode::MicLipSync,
@@ -91,7 +92,7 @@ OperationMode next_operation_mode(OperationMode m)
             return kSelectableModes[(i + 1) % n];
         }
     }
-    return kSelectableModes[0];  // 現在値が無効モード → 先頭へ寄せる
+    return kSelectableModes[0];  // current value is not selectable → snap to the first mode
 }
 
 namespace {

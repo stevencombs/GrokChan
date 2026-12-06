@@ -162,7 +162,7 @@ DEFAULT_SYSTEM_INSTRUCTION = default_system_instruction(
 # Gemini 3.1 Flash Live Preview (launched 2026-03-26) is Google's current
 # flagship realtime audio model. Verified against client.models.list() on
 # 2026-05-12. Why this and not 2.5-flash-native-audio-latest:
-#   - ComplexFuncBench Audio 90.8%; sharper at "抬头" → move_head than 2.5,
+#   - ComplexFuncBench Audio 90.8%; sharper at "look up" -> move_head than 2.5,
 #     which is the whole point for the StackChan use case.
 #   - Lower latency than 2.5 Native Audio; better at filtering background
 #     noise (kitchen / coding desk reality).
@@ -856,7 +856,7 @@ class GeminiLiveBridge(VoiceToolExecutor):
                 await asyncio.sleep(0)
 
         # TEXT-mode utterances: buffer fragments, flush on turn_complete so a
-        # single "好的, 我抬一下头" doesn't trigger six separate TTS calls.
+        # single "Okay, I will look up" doesn't trigger six separate TTS calls.
         if self._on_text is not None:
             chunk = self._extract_text_chunk(server_content)
             if chunk:

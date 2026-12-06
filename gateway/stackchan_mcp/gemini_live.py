@@ -165,7 +165,7 @@ async def _run(args: argparse.Namespace) -> int:
     api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
     if not api_key:
         print(
-            "ERROR: 设置 GEMINI_API_KEY 或 GOOGLE_API_KEY 环境变量后再跑。",
+            "ERROR: set GEMINI_API_KEY or GOOGLE_API_KEY, then run again.",
             file=sys.stderr,
         )
         return 2
@@ -205,11 +205,11 @@ async def _run(args: argparse.Namespace) -> int:
 
     print()
     print("=" * 60)
-    print("StackChan + Gemini Live 已就绪。对着 Mac 说话，机器人会回应。")
-    print(f"模型: {args.model}    声音: {args.voice}")
-    print("function call (move_head/set_avatar/set_all_leds) 走 USB 通道，")
-    print("语音回应从 Mac 喇叭出（v1 设计——v2 走机器人喇叭）。")
-    print("Ctrl-C 退出。")
+    print("StackChan + Gemini Live is ready. Speak to the Mac and the robot answers.")
+    print(f"Model: {args.model}    Voice: {args.voice}")
+    print("Function calls (move_head/set_avatar/set_all_leds) go over USB.")
+    print("Spoken replies come out of the Mac speaker (v1; v2 uses the robot speaker).")
+    print("Ctrl-C to quit.")
     print("=" * 60)
     print(flush=True)
 
@@ -232,7 +232,7 @@ async def _run(args: argparse.Namespace) -> int:
     except KeyboardInterrupt:
         pass
     finally:
-        print("\n[stackchan-gemini-live] 关闭中...", flush=True)
+        print("\n[stackchan-gemini-live] shutting down...", flush=True)
         await mic.stop()
         await bridge.stop()
         await speaker.stop()
@@ -245,7 +245,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="stackchan-gemini-live",
         description=(
-            "对着机器人说话，Gemini Live 处理语音并回应；同时控制机器人硬件。"
+            "Speak to the robot. Gemini Live handles the voice and answers, and drives the robot hardware."
         ),
     )
     parser.add_argument(
@@ -262,7 +262,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--no-snap-on-wake",
         dest="snap_on_wake",
         action="store_false",
-        help="启动时不要 snap 到最后人脸位置（默认会 snap）",
+        help="Do not snap to the last face position on startup (the default does snap)",
     )
     return parser
 

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Kenta IDA <fuga@fugafuga.org>
 // SPDX-License-Identifier: BSL-1.0
 //
-// jtts_unit_demo: 単位連結 (PSOLA) エンジンでひらがなを WAV にする CLI。
+// jtts_unit_demo: CLI that turns hiragana into a WAV with the unit-selection (PSOLA) engine.
 //
 // Usage: jtts_unit_demo <units.jvox> "<kana-utf8>" <out.wav> [f0_hz] [mora_ms]
 #include <cstdio>

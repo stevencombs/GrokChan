@@ -12,11 +12,11 @@ idf_component_register(
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "lib"
 )
-# HTS_EMBEDDED: upstream 公式の組み込みモード (M 系列ノイズ + Padé 4 次)。
-# 標準モードとのスペクトル差 0.09 dB (ホスト実測) で ~25% 速い。
+# HTS_EMBEDDED: upstream's official embedded mode (M-sequence noise + 4th-order Pade).
+# About 25% faster than the standard mode, with a 0.09 dB spectrum difference (measured on the host).
 target_compile_definitions(${COMPONENT_LIB} PRIVATE AUDIO_PLAY_NONE HTS_EMBEDDED)
-# vendored C ソース: upstream 由来の警告は黙らせる (改変は最小限に留める)。
-# ボコーダはサンプル毎の float 演算が支配的なので -Ofast (NaN/Inf は扱わない)。
+# Vendored C sources: silence warnings that come from upstream (keep our edits minimal).
+# The vocoder is dominated by per-sample float math, so -Ofast (it does not handle NaN/Inf).
 target_compile_options(${COMPONENT_LIB} PRIVATE
     -Wno-error=maybe-uninitialized -Wno-unused-but-set-variable
     -Ofast -fno-strict-aliasing)

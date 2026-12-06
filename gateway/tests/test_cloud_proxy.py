@@ -176,14 +176,14 @@ async def test_cloud_tts_request_streams_audio_to_device(cloud_server):
             "type": "listen",
             "state": "stop",
         }
-        await state["ws"].send(json.dumps({"type": "stt", "text": "请只朗读下面这句话"}))
+        await state["ws"].send(json.dumps({"type": "stt", "text": "Please read only the next sentence"}))
         await state["ws"].send(json.dumps({"type": "tts", "state": "start"}))
         await state["ws"].send(
             json.dumps(
                 {
                     "type": "tts",
                     "state": "sentence_start",
-                    "text": "你好，我是机器人",
+                    "text": "Hello, I am the robot",
                 }
             )
         )
@@ -192,7 +192,7 @@ async def test_cloud_tts_request_streams_audio_to_device(cloud_server):
 
     reply_task = asyncio.create_task(cloud_replies())
     result = await proxy.speak_text(
-        "你好，我是机器人",
+        "Hello, I am the robot",
         session_id="local-session",
         prompt_audio_frames=[b"prompt-opus-1", b"prompt-opus-2"],
     )
@@ -200,7 +200,7 @@ async def test_cloud_tts_request_streams_audio_to_device(cloud_server):
 
     assert result == {
         "ok": True,
-        "text": "你好，我是机器人",
+        "text": "Hello, I am the robot",
         "emotion": None,
         "frames_sent": 1,
         "provider": "xiaozhi_cloud",
@@ -210,7 +210,7 @@ async def test_cloud_tts_request_streams_audio_to_device(cloud_server):
     assert json.loads(device_messages[1]) == {
         "type": "tts",
         "state": "sentence_start",
-        "text": "你好，我是机器人",
+        "text": "Hello, I am the robot",
     }
     assert device_messages[2] == b"cloud-opus"
     assert json.loads(device_messages[3]) == {"type": "tts", "state": "stop"}
@@ -247,7 +247,7 @@ async def test_cloud_tts_reconnects_if_cloud_socket_went_idle(cloud_server):
 
     reply_task = asyncio.create_task(cloud_replies())
     result = await proxy.speak_text(
-        "你好，我是机器人",
+        "Hello, I am the robot",
         session_id="local-session",
         prompt_audio_frames=[b"prompt-opus-1", b"prompt-opus-2"],
     )
@@ -282,7 +282,7 @@ async def test_cloud_stt_is_intercepted_when_voice_mode_enabled():
 
     proxy._send_to_device = send_to_device
 
-    await proxy._handle_cloud_json(json.dumps({"type": "stt", "text": "你好"}))
+    await proxy._handle_cloud_json(json.dumps({"type": "stt", "text": "Hello"}))
 
-    assert handled == [{"type": "stt", "text": "你好"}]
+    assert handled == [{"type": "stt", "text": "Hello"}]
     assert forwarded == []

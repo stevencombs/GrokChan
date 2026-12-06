@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Kenta IDA <fuga@fugafuga.org>
 // SPDX-License-Identifier: BSL-1.0
 //
-// 単位連結 TTS の音声 DB (.jvox) の永続化とロード。
-// 保存先は "storage" パーティション上の NVS (avatar_vm と同居、namespace
-// "jvox")。保存形式は受け取ったまま (通常 ADPCM ~230 KB、NVS blob 上限
-// 508 KB 以内)。ロード時に PSRAM へ展開して jtts::set_voice_db に渡す。
-// PSRAM の無いボード (AtomS3) では展開バッファが確保できず、単位連結は
-// 使われない (jtts がフォルマント合成へフォールバック)。
+// Persist and load the unit-selection TTS voice DB (.jvox).
+// Stored in NVS on the "storage" partition (shared with avatar_vm, namespace
+// "jvox"). The blob is kept as received (usually ADPCM, about 230 KB, under
+// the 508 KB NVS blob cap). On load it is expanded into PSRAM and passed to
+// jtts::set_voice_db. Boards without PSRAM (AtomS3) cannot allocate the
+// buffer, so unit selection is unused and jtts falls back to formant synthesis.
 #pragma once
 
 #include <cstdint>
@@ -14,22 +14,22 @@
 
 namespace stackchan::app::voice_db {
 
-// ブート時: NVS から DB を読み出し、展開して jtts に登録する。
-// 戻り値はロードした単位数 (0 = DB なし / ロード不可)。
+// At boot: read the DB from NVS, expand it, and register it with jtts.
+// Returns the number of units loaded (0 = no DB, or load failed).
 std::uint16_t init();
 
-// DB を検証して NVS に保存し、その場でロードする (HTTP アップロード用)。
-// data は .jvox (ADPCM でも生でも可)。成功で nullptr、失敗で静的な
-// エラーメッセージ (HTTP レスポンスにそのまま使える)。
+// Validate a DB, save it to NVS, and load it immediately (HTTP upload).
+// data is a .jvox blob (ADPCM or raw). nullptr on success, otherwise a
+// static error string suitable for an HTTP response.
 const char* store(std::span<const std::uint8_t> data);
 
-// 保存済み DB を削除してアンロードする。
+// Delete the stored DB and unload it.
 const char* clear();
 
 struct Status {
-    bool loaded = false;          // jtts に登録済みか
-    std::uint16_t units = 0;      // ロード中の単位数
-    std::uint32_t stored_bytes = 0;  // NVS 上の blob サイズ (0 = なし)
+    bool loaded = false;          // registered with jtts
+    std::uint16_t units = 0;      // units currently loaded
+    std::uint32_t stored_bytes = 0;  // blob size in NVS (0 = none)
 };
 Status status();
 

@@ -900,10 +900,10 @@ async def test_gemini_say_routes_to_active_proxy_speak_text():
         connection=SimpleNamespace(cloud_proxy=SimpleNamespace(speak_text=fake_speak_text))
     )
 
-    result = await gw._handle_external_local_tool("gemini_say", {"text": "搞定了"})
+    result = await gw._handle_external_local_tool("gemini_say", {"text": "All done"})
 
     assert result["ok"] is True
-    assert calls["args"] == ("搞定了", "hook-notify", [], None)
+    assert calls["args"] == ("All done", "hook-notify", [], None)
 
 
 @pytest.mark.asyncio
@@ -938,10 +938,10 @@ async def test_debug_inject_text_routes_to_active_bridge():
         )
     )
 
-    active = await gw._inject_debug_text("放一首歌")
+    active = await gw._inject_debug_text("Play a song")
 
     assert active is True
-    assert texts == ["放一首歌"]
+    assert texts == ["Play a song"]
 
 
 def test_usb_transport_is_off_by_default(monkeypatch):

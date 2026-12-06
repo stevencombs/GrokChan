@@ -104,7 +104,7 @@ def main(argv: list[str]) -> int:
                         {
                             "kind": "send-message",
                             "id": f"e{seq}",
-                            "message": {"content": f"reply-{text}。"},
+                            "message": {"content": f"reply-{text}!"},
                             "timestampMs": int(time.time() * 1000),
                         }
                     )

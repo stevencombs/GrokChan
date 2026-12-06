@@ -57,7 +57,7 @@ bool g_ap_press_fired   = false;
 void cycle_operation_mode_and_reboot()
 {
     config::DeviceConfig cfg = config::load();
-    // 順序と選択可能数は config が一元管理 (ASR 有効時のみ AsrLocal を含む)。
+    // Order and the selectable set live in config (AsrLocal only when ASR is on).
     cfg.operation_mode = config::next_operation_mode(cfg.operation_mode);
     (void)config::store::save(cfg);
     esp_restart();
@@ -254,10 +254,10 @@ bool draw(avatar::RichCanvas& canvas)
 
     int row = 0;
     kv(row++, "FW",   app ? app->version : "?", fg);
-    kv(row++, "SSID", g_ssid.empty() ? "(未设置)" : g_ssid.c_str(), fg);
+    kv(row++, "SSID", g_ssid.empty() ? "(not set)" : g_ssid.c_str(), fg);
     kv(row++, "IP",   ip.c_str(), wifi ? fg : off);
-    kv(row++, "Wi-Fi", wifi ? "已连" : "断开", wifi ? ok : off);
-    kv(row++, "BLE",  ble ? "已连" : "等待", ble ? ok : fg);
+    kv(row++, "Wi-Fi", wifi ? "Up" : "Down", wifi ? ok : off);
+    kv(row++, "BLE",  ble ? "Up" : "Wait", ble ? ok : fg);
     kv(row++, "Conv", conv_status_label(cs), fg);
     kv(row++, "Mode", mode_buf, muted ? off : fg);
     kv(row++, "Time", time_buf, fg);
@@ -266,7 +266,7 @@ bool draw(avatar::RichCanvas& canvas)
     canvas.setTextColor(dim);
     canvas.setTextDatum(lgfx::textdatum_t::bottom_center);
     const int hint_y = large ? h - safe_inset : h - 2;
-    canvas.drawString("长按A键：模式", w / 2, hint_y);
+    canvas.drawString("Hold A: mode", w / 2, hint_y);
     return true;
 }
 

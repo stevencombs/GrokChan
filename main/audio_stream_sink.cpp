@@ -71,7 +71,7 @@ void on_begin(std::uint32_t sample_rate, std::uint8_t channels)
 {
     if (g_conversation_enabled) {
         ESP_LOGW(kTag, "begin rejected — conversation mode is enabled "
-                       "(disable 会話機能 to stream audio)");
+                       "(disable Conversation mode to stream audio)");
         return;
     }
     g_end_requested.store(false, std::memory_order_release);

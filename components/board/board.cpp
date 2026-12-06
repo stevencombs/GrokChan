@@ -32,7 +32,7 @@ public:
          std::optional<Si12tTouch>&& touch) noexcept
         : kind_{kind}, expander_{std::move(expander)}, touch_{std::move(touch)}
     {
-        // Stack-chan ネコミミ NeoPixel (18 LEDs = 9 per ear) — present on
+        // Stack-chan cat-ear NeoPixel (18 LEDs = 9 per ear) — present on
         // M5/Takao/AtomNyan bases, but the data line varies: CoreS3 uses
         // GPIO9 (free pin near the M-BUS), AtomNyan uses GPIO38 (the
         // available pin on Atomic ECHO BASE's headers). We prefer the
@@ -89,13 +89,14 @@ tl::expected<Board, Error> Board::begin()
     const bool is_atom_s3 = m5_board == m5::board_t::board_M5AtomS3;
     const bool is_stopwatch = m5_board == m5::board_t::board_M5StopWatch;
     if (is_stopwatch) {
-        // StopWatch (C152): 466×466 AMOLED 円形パネル。
-        // M5.begin() で Panel_CO5300 autodetect / CST820B touch / ES8311
-        // codec / M5PM1 power / RX8130CE RTC が立ち上がる (M5Unified ≥ 0.2.17
-        // / M5GFX ≥ 0.2.23)。回転は 0 (USB-C 上、表示は AMOLED native 方位)。
-        // 円形なので setRotation の数値は表示の見え方には影響しない (アクティブ
-        // ピクセルが正方形なので 90° 倍数ならどれでも収まる) が、後段 UI が
-        // 矩形扱いするので 0 に固定。
+        // StopWatch (C152): 466x466 round AMOLED panel.
+        // M5.begin() brings up Panel_CO5300 autodetect, CST820B touch, the
+        // ES8311 codec, M5PM1 power, and the RX8130CE RTC (M5Unified >= 0.2.17
+        // / M5GFX >= 0.2.23). Rotation is 0 (USB-C at the top, native AMOLED
+        // orientation). The panel is round, so the setRotation number does not
+        // change what you see (the active pixels are square, so any multiple
+        // of 90 degrees fits), but later UI treats the panel as a rectangle,
+        // so rotation stays 0.
         M5.Display.setRotation(0);
         // Force the ES8311 enable callback NOW (rather than waiting for the
         // first lazy playRaw downstream). app_main runs a startup arpeggio
@@ -119,10 +120,9 @@ tl::expected<Board, Error> Board::begin()
         board.impl_ = std::make_shared<Impl>(BoardKind::StopWatch,
                                              std::optional<Py32Expander>{},
                                              std::optional<Si12tTouch>{});
-        // StopWatch には nekomimi NeoPixel の専用配線が無いので LED strip は
-        // 初期化しない (Impl の led_ は構築時に nullptr 相当 — 後述、別途
-        // 直し)。app_main / led_task は led == nullptr を null-check で
-        // skip するので動作には影響しない。
+        // StopWatch has no dedicated nekomimi NeoPixel wiring, so the LED strip
+        // is not initialised (Impl's led_ stays null — see above). app_main
+        // and led_task skip a null led, so behaviour is unchanged.
         ESP_LOGI(kTag, "board initialized: kind=StopWatch (466×466 AMOLED, M5PM1, no PY32/Si12T/nekomimi)");
         return board;
     }

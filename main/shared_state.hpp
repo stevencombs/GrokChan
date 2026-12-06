@@ -18,7 +18,7 @@
 namespace stackchan::app {
 
 // Coarse conversation-backend (OpenAI / Gemini Live) connection status for the
-// on-device 会話 screen. Disabled is the default when the conversation task
+// on-device Talk screen. Disabled is the default when the conversation task
 // isn't running (feature off / no API key).
 enum class ConvStatus : int {
     Disabled = 0,
@@ -110,7 +110,7 @@ public:
         // Keeps the autonomous idle poses from replacing a gateway head
         // command right away (esp_timer milliseconds).
         std::atomic<std::uint32_t> head_hold_until_ms{0};
-        // Servo torque enable. The on-device 操作 (control) screen toggles
+        // Servo torque enable. The on-device Control screen toggles
         // this; the servo task enables/disables torque to match (false =
         // head goes limp).
         std::atomic<bool> enabled{true};
@@ -149,7 +149,7 @@ public:
         // mouth-sync to itself.
         std::atomic<bool> idle{false};
         // Connection status + a count of transport-error reconnects
-        // (recover_after_error). The 会話 screen shows both so a reconnect
+        // (recover_after_error). The Talk screen shows both so a reconnect
         // storm (repeated API connection failures) is visible.
         std::atomic<ConvStatus> status{ConvStatus::Disabled};
         std::atomic<std::uint32_t> reconnects{0};

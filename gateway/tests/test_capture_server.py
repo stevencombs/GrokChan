@@ -50,17 +50,17 @@ async def test_inject_text_calls_handler_and_reports_active_session():
         return True
 
     app = create_capture_app(inject_text_handler=handler)
-    response = await handle_inject_text(FakeJsonRequest(app, {"text": "放一首歌"}))
+    response = await handle_inject_text(FakeJsonRequest(app, {"text": "Play a song"}))
 
     assert response.status == 200
     assert '"active_session": true' in response.text
-    assert seen == ["放一首歌"]
+    assert seen == ["Play a song"]
 
 
 @pytest.mark.asyncio
 async def test_inject_text_reports_no_active_session_without_handler():
     app = create_capture_app()
-    response = await handle_inject_text(FakeJsonRequest(app, {"text": "测试"}))
+    response = await handle_inject_text(FakeJsonRequest(app, {"text": "Test"}))
 
     assert response.status == 200
     assert '"active_session": false' in response.text
@@ -70,6 +70,6 @@ async def test_inject_text_reports_no_active_session_without_handler():
 async def test_inject_text_reuses_capture_bearer_token():
     app = create_capture_app(capture_token="secret")
 
-    response = await handle_inject_text(FakeJsonRequest(app, {"text": "测试"}))
+    response = await handle_inject_text(FakeJsonRequest(app, {"text": "Test"}))
 
     assert response.status == 401

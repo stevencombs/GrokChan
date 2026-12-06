@@ -325,7 +325,7 @@ void wifi_enable_ap_mode()
     // looks to the user like "tap did nothing" (the device just reboots).
     // set_mode(APSTA) can transiently fail while STA is mid-reconnect-storm
     // (wrong password → tight esp_wifi_connect() loop). Retry a few times
-    // before giving up so a single "AP モード" tap reliably brings the AP up.
+    // before giving up so a single "Start AP setup" tap reliably brings the AP up.
     // Same retry budget / task-blocking rationale as wifi_disable_ap_mode.
     {
         constexpr int kMaxRetries = 5;
@@ -397,7 +397,7 @@ void wifi_disable_ap_mode()
     // Drop back to STA-only *first*, and only tear down the portal / clear the
     // provisioning + ap_active flags once that actually succeeds. Otherwise a
     // failed set_mode leaves the AP radio up while the UI reports it closed —
-    // the "画面は閉じたが AP は生きている" inconsistency. set_mode(STA) can
+    // the "screen closed but the AP is still up" inconsistency. set_mode(STA) can
     // transiently fail mid-reconnect-storm (the typical provisioning state:
     // wrong password → tight esp_wifi_connect() retry loop), so retry a few
     // times before giving up.
@@ -417,7 +417,7 @@ void wifi_disable_ap_mode()
         if (i + 1 < kMaxRetries) vTaskDelay(pdMS_TO_TICKS(100));
     }
     if (err != ESP_OK) {
-        // Keep the AP fully alive so the next "終了" tap can retry. Nothing
+        // Keep the AP fully alive so the next "Stop AP mode" tap can retry. Nothing
         // has been torn down yet, so there's no state to restore.
         ESP_LOGE(kTag, "set_mode(STA) on AP-disable failed after %d tries: %s"
                        " — leaving AP up so it can be retried",

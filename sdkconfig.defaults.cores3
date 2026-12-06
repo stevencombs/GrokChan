@@ -90,12 +90,12 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_16mb.csv"
 # HMM (hts_engine) is off on this board. Installing a voice must fail when there is no voice partition.
 CONFIG_JTTS_ENABLE_HMM=n
 
-# hts_engine の合成 (ラベル パース等のスタック ローカル) が main タスクの
-# 既定 8 KB を溢れさせるため増量。
+# hts_engine synthesis (label parsing and other stack locals) overflows the
+# main task's default 8 KB, so the stack is larger.
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384
 
 # ===== On-device ASR is off on CoreS3 =====
-# The Japanese WakeNet probe ("こんにちは ESP") is not this robot's wake path
+# The Japanese WakeNet probe ("Konnichiha ESP") is not this robot's wake path
 # (the phrase is "retro bot", matched on the xAI transcript). Leaving it on
 # linked esp-sr, offered OperationMode::AsrLocal, and that mode turns
 # conversation off. A stored AsrLocal value falls back to Conversation at boot.
@@ -106,11 +106,11 @@ CONFIG_MODEL_IN_FLASH=y
 CONFIG_SR_WN_WN9L_JA_KONNICHIHAESP_TTS3=y
 CONFIG_SR_MN_CN_NONE=y
 CONFIG_SR_MN_EN_NONE=y
-# [ASR] DMA対応内部RAMの予約を増やす (mic I2S DMA + AFE + httpd 同居のため)
+# [ASR] Reserve more DMA-capable internal RAM (mic I2S DMA, AFE, and httpd together).
 CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=65536
-# [ASR] WiFi 静的 DMA バッファ削減 (mic I2S DMA の連続ブロック確保のため)。
-# ASR/設定用途では WiFi スループット低下は許容。conversation の音声ストリーム
-# 時のみ余裕が減るが、動作は維持。
+# [ASR] Shrink the static Wi-Fi DMA buffers so the mic I2S DMA can get a
+# contiguous block. Lower Wi-Fi throughput is acceptable for ASR and settings.
+# Only the conversation audio stream has less headroom, and it still runs.
 CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=3
 CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=4
 

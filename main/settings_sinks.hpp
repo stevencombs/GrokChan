@@ -27,7 +27,7 @@ namespace stackchan::app::settings_sinks {
 // attach_state() flips them live. Call once, before any register_*().
 void attach_state(SharedState& state);
 
-// kana (ひらがな) を発話タスクで喋る。ASR ウェイクワードの返事等から使う。
+// Speak a kana string on the speech task. Used for the ASR wake-word reply and similar.
 void say_kana(std::string_view kana_utf8);
 
 // Per-board factory speaker volume — the "100 %" reference the user gain

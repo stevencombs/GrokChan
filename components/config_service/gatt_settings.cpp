@@ -330,7 +330,7 @@ static const ble_uuid128_t kSpeakerVolumeUuid = BLE_UUID128_INIT(
     0x2a, 0x4d, 0x1c, 0x7b, 0x2c, 0xa0, 0xf0, 0xe3);
 // JttsSay — encrypted WRITE-only. UTF-8 (kana) text bytes; sink kicks
 // off a worker task that runs jtts::synthesize + M5.Speaker.playRaw.
-// Used by the settings page "話す" test button so the user can audition
+// Used by the settings page "Speak" test button so the user can audition
 // the jtts voice without the full MCP token gate /mcp/say requires.
 static const ble_uuid128_t kJttsSayUuid = BLE_UUID128_INIT(
     0x00, 0x1f, 0x4b, 0x8d, 0x5a, 0x2c, 0x6f, 0x9e,
@@ -1946,7 +1946,7 @@ void set_subscribe(uint16_t conn_handle, bool subscribed)
 
 void set_wifi_connected(bool connected)
 {
-    if (g_mutex == nullptr) return;  // gatt::init() 未実行 (ASR モード等で BLE 非起動)
+    if (g_mutex == nullptr) return;  // gatt::init() has not run (BLE stays down in ASR mode and similar)
     xSemaphoreTake(g_mutex, portMAX_DELAY);
     g_wifi_connected = connected;
     auto st = compute_status_locked();

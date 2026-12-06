@@ -282,8 +282,8 @@ async def synthesize_cloud_prompt(text: str) -> SynthesizedSpeech:
     only the cloud TTS audio back to StackChan.
 
     XIAOZHI_CLOUD_TTS_PROMPT_TEMPLATE overrides the prompt; ``{text}`` is
-    replaced by the text as is. For a Chinese-speaking cloud assistant, for
-    example: ``跟我说：{text}。只说这句：{text}``.
+    replaced by the text as is. To force a short read-back, for
+    example: ``Say this: {text}. Only this: {text}``.
     """
     template = os.getenv("XIAOZHI_CLOUD_TTS_PROMPT_TEMPLATE", DEFAULT_CLOUD_TTS_PROMPT_TEMPLATE)
     prompt = template.format(text=text)

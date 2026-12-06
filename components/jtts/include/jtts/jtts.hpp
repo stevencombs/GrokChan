@@ -12,30 +12,30 @@
 namespace stackchan::jtts {
 
 enum class Voice : std::uint8_t {
-    Male,    // 大人男性 (F0 ≈ 130 Hz、フォルマント等倍)
-    Female,  // 大人女性 (F0 ≈ 210 Hz、フォルマントを ~17% 持ち上げ)
+    Male,    // adult male (F0 about 130 Hz, formants at 1x)
+    Female,  // adult female (F0 about 210 Hz, formants raised about 17%)
 };
 
-// フォルマント エンジンの合成方式バリアント。
-//   V2      — 声門波励起 + カスケード声道 (a14bd75 以降の既定)
-//   Classic — インパルス列 + 並列 BPF×3 (それ以前の実装。ロボットらしい
-//             ブザー声が好みの場合に選ぶ)
-// 将来の単位連結エンジン (Engine 軸、docs/jtts-unit-tts-research.md) とは
-// 直交する軸。
+// Synthesis variant inside the formant engine.
+//   V2      — glottal-pulse excitation plus a cascade vocal tract (default since a14bd75)
+//   Classic — impulse train plus three parallel band-pass filters (the older
+//             implementation; pick it when you want the buzzy robot voice)
+// This axis is independent of the unit-selection engine (the Engine axis;
+// see docs/jtts-unit-tts-research.md).
 enum class SynthVariant : std::uint8_t {
     V2 = 0,
     Classic = 1,
 };
 
-// 合成エンジンの選択 (SynthVariant はフォルマント エンジン内の音色バリアント、
-// こちらはエンジンそのものの軸)。
-//   Auto    — HMM ボイス (set_hmm_voice) があれば Hmm、次に音声 DB
-//             (set_voice_db) があれば Unit、どちらも無ければ Formant
-//   Formant — 常にフォルマント合成
-//   Unit    — 単位連結 (TD-PSOLA)。DB 未ロード / 必要単位の欠けは
-//             Formant へ自動フォールバック
-//   Hmm     — HMM 合成 (hts_engine)。ボイス未ロード時は Unit → Formant へ
-//             フォールバック
+// Which synthesis engine to use. SynthVariant is a timbre choice inside the
+// formant engine; this is the engine itself.
+//   Auto    — Hmm if an HMM voice is loaded (set_hmm_voice), else Unit if a
+//             voice DB is loaded (set_voice_db), else Formant
+//   Formant — always formant synthesis
+//   Unit    — unit selection (TD-PSOLA). Falls back to Formant if the DB is
+//             missing or a needed unit is absent
+//   Hmm     — HMM synthesis (hts_engine). If the voice is not loaded, falls
+//             back Unit then Formant
 enum class Engine : std::uint8_t {
     Auto = 0,
     Formant = 1,
@@ -46,41 +46,42 @@ enum class Engine : std::uint8_t {
 struct Options {
     std::uint32_t sample_rate_hz = 16000;
     Voice voice = Voice::Male;
-    // 0 を指定すると voice のデフォルトを使う。明示すると上書き。
+    // 0 uses the voice default. Any other value overrides it.
     float f0_hz = 0.0f;
     float formant_scale = 0.0f;
     float mora_ms = 110.0f;
     float gain = 0.6f;
 
-    // ----- 声色 (timbre) -----
-    // 声帯駆動成分にノイズをどれだけ混ぜるか。0=純声、1=完全に息のみ。
+    // ----- Timbre -----
+    // How much noise is mixed into the voiced source. 0 = pure voice, 1 = breath only.
     float breathiness = 0.0f;
-    // 有声成分の全体スケール。0 にすると囁き声 (breathiness=1 と併用)。
+    // Overall scale of the voiced part. 0 is a whisper (use with breathiness=1).
     float voicing_mul = 1.0f;
-    // 無声 (摩擦) 成分の全体スケール。
+    // Overall scale of the voiceless (frication) part.
     float frication_mul = 1.0f;
-    // F0 ビブラート (0 = OFF)。rate は LFO 周波数 Hz、depth はセント単位
-    // (100 セント = 1 半音)。老人の震え声には rate≈4-5, depth≈30-50 が良い。
+    // F0 vibrato (0 = off). rate is the LFO frequency in Hz, depth is in
+    // cents (100 cents = 1 semitone). A shaky older voice wants rate about
+    // 4-5 and depth about 30-50.
     float vibrato_rate_hz = 0.0f;
     float vibrato_cents = 0.0f;
 
-    // ----- やわらかさ (V2 のみ、Classic では無視) -----
-    // 声門開大比 (open quotient)。上げると閉鎖が弱くなり高域が減って
-    // やわらかい発声になる。0.35–0.85、既定 0.56 (従来と同じ音)。
+    // ----- Softness (V2 only; Classic ignores these) -----
+    // Glottal open quotient. Higher means a weaker closure, less highs, and
+    // a softer voice. 0.35-0.85, default 0.56 (the previous sound).
     float glottal_oq = 0.56f;
-    // スペクトル傾斜: 3 kHz での追加減衰量 [dB] (1-pole LPF)。0 = OFF。
-    // やわらかめは 6–12。Klatt 合成器の TL パラメータ相当。
+    // Spectral tilt: extra attenuation at 3 kHz in dB (one-pole low-pass). 0 = off.
+    // A softer voice wants 6-12. This is the TL parameter of a Klatt synthesizer.
     float tilt_db = 0.0f;
-    // フォルマント帯域幅の倍率。上げると共鳴ピークが鈍り金属的な鳴きが
-    // 減る。0.7–2.0、既定 1.0。(Classic でも有効)
+    // Formant bandwidth scale. Higher dulls the resonance peaks and cuts the
+    // metallic ring. 0.7-2.0, default 1.0. Classic honours this too.
     float bw_scale = 1.0f;
-    // 合成方式。既定 V2。
+    // Synthesis variant. Default V2.
     SynthVariant synth = SynthVariant::V2;
-    // エンジン選択。既定 Auto (HMM ボイス > 音声 DB > フォルマントの順)。
+    // Engine choice. Default Auto (HMM voice, then voice DB, then formant).
     Engine engine = Engine::Auto;
 
-    // ----- HMM エンジンのみ -----
-    // ピッチシフト [半音]。ボイス既定ピッチからの相対 (+ で高く)。
+    // ----- HMM engine only -----
+    // Pitch shift in semitones, relative to the voice default (positive is higher).
     float hmm_half_tone = 0.0f;
 };
 
@@ -95,23 +96,23 @@ tl::expected<void, Error> synthesize(std::u32string_view kana,
                                      std::vector<std::int16_t>& out,
                                      const Options& opt = {});
 
-// 単位連結エンジン用の音声 DB (.jvox、codec=0 の生形式) を登録する。
-// blob の寿命は呼び出し側が保証する (PSRAM バッファ / flash mmap)。
-// パースに失敗すると false を返し、DB 未ロード状態のまま。空 span で解除。
-// スレッド安全ではない — 発話中の差し替えは呼び出し側で直列化すること。
+// Register the voice DB for the unit-selection engine (.jvox, raw codec=0).
+// The caller keeps the blob alive (PSRAM buffer or a flash mmap). A parse
+// failure returns false and leaves the DB unloaded. An empty span unloads it.
+// Not thread-safe: the caller must serialise a swap that happens mid-utterance.
 bool set_voice_db(std::span<const std::uint8_t> jvox_blob);
 
-// ロード済み DB の単位数 (未ロードなら 0)。
+// Number of units in the loaded DB (0 if none is loaded).
 std::uint16_t voice_db_units();
 
-// HMM エンジン用の .htsvoice イメージを登録する。blob の寿命は呼び出し側が
-// 保証する (flash mmap / PSRAM)。ロード完了後はパース済み構造がヒープに
-// 展開されるが、再ロードに備えて blob は生かしておくこと。空 span で解除。
-// パース失敗時は false (未ロード状態のまま)。スレッド安全ではない。
-// CONFIG_JTTS_ENABLE_HMM 無効ビルドでは常に false。
+// Register a .htsvoice image for the HMM engine. The caller keeps the blob
+// alive (flash mmap or PSRAM). After a successful load the parsed structure
+// lives on the heap, but keep the blob alive for a later reload. An empty
+// span unloads it. A parse failure returns false and leaves it unloaded.
+// Not thread-safe. Always returns false when CONFIG_JTTS_ENABLE_HMM is off.
 bool set_hmm_voice(std::span<const std::uint8_t> htsvoice);
 
-// HMM ボイスがロード済みか。
+// True when an HMM voice is loaded.
 bool hmm_voice_loaded();
 
 }  // namespace stackchan::jtts

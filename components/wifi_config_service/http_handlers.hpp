@@ -58,7 +58,7 @@ void set_board_kind(std::uint8_t kind);
 // payload has been validated and persisted). See wifi_config_service.hpp.
 void set_avatar_bytecode_sink(AvatarBytecodeSink sink);
 
-// 音声 DB (/api/voice-db) の sink / status getter。See wifi_config_service.hpp.
+// Voice DB (/api/voice-db) sink and status getter. See wifi_config_service.hpp.
 void set_voice_db_sink(VoiceDbSink sink);
 void set_voice_db_status_getter(VoiceDbStatusGetter getter);
 void set_hmm_voice_sink(HmmVoiceSink sink);

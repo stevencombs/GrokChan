@@ -85,7 +85,7 @@ def ask_timeout_s() -> float:
 
 
 def first_short_sentence(text: str) -> str:
-    """First complete short sentence (ends with 。！？!? or a newline), else ''."""
+    """First complete short sentence (ends with ! ? or a newline; ideographic stops count too), else ''."""
     raw = (text or "").strip()
     if not raw:
         return ""

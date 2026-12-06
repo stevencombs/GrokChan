@@ -110,7 +110,7 @@ async def test_pipeline_synthesises_encodes_and_pushes(fake_encode):
     reg.register(engine)
 
     result = await synthesize_and_send(
-        {"text": "こんにちは", "voice": "voicevox", "speaker_id": 7},
+        {"text": "Hello", "voice": "voicevox", "speaker_id": 7},
         gateway=gateway,
         registry=reg,
     )
@@ -121,11 +121,11 @@ async def test_pipeline_synthesises_encodes_and_pushes(fake_encode):
     assert result["frame_duration_ms"] == DEVICE_FRAME_DURATION_MS
     assert result["duration_ms"] == 2 * DEVICE_FRAME_DURATION_MS
     assert result["engine"] == "voicevox"
-    assert result["text"] == "こんにちは"
+    assert result["text"] == "Hello"
     assert result["speaker_id"] == 7
 
     assert len(esp32.frames) == 2
-    assert engine.calls[0][0] == "こんにちは"
+    assert engine.calls[0][0] == "Hello"
     assert engine.calls[0][1]["speaker_id"] == 7
     # TTS start before any frame, stop after the last frame.
     assert esp32.tts_states == ["start", "stop"]
@@ -147,7 +147,7 @@ async def test_pipeline_streams_first_chunk_before_engine_finishes(fake_encode):
     reg.register(engine)
 
     result = await synthesize_and_send(
-        {"text": "こんにちは", "voice": "qwen3"},
+        {"text": "Hello", "voice": "qwen3"},
         gateway=gateway,
         registry=reg,
     )

@@ -346,10 +346,10 @@ def test_recent_transcripts_keep_latest_10_and_skip_empty():
     st = DebugStatus(clock=FakeClock())
     st.record_transcript("")
     for i in range(RECENT_LIMIT + 2):
-        st.record_transcript(f"回应 {i}")
+        st.record_transcript(f"reply {i}")
     entries = st.snapshot()["recent"]["transcripts"]
     assert len(entries) == RECENT_LIMIT
-    assert entries[0]["text"] == f"回应 {RECENT_LIMIT + 1}"
+    assert entries[0]["text"] == f"reply {RECENT_LIMIT + 1}"
 
 
 def test_snapshot_is_json_serializable_with_required_fields():
@@ -384,8 +384,8 @@ async def test_debug_panel_endpoint_returns_self_refreshing_html():
     assert response.content_type == "text/html"
     assert "/debug/status" in response.text
     assert "3000" in response.text  # polls every 3 s
-    assert "StackChan 状态面板" in response.text
-    assert "Token 用量" in response.text
+    assert "StackChan status" in response.text
+    assert "Token usage" in response.text
 
 
 def test_capture_app_defaults_to_singleton_status():

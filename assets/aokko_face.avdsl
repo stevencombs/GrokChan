@@ -23,7 +23,7 @@
 --
 -- Usage:
 --   * Compile + ship to a running device via the Wi-Fi settings page
---     ("顔描画 DSL" textarea → "コンパイル & 送信"), or POST the bytecode
+--     (Face drawing DSL textarea, then Compile and send), or POST the bytecode
 --     directly to /api/avatar-dsl.
 --   * Live preview in browser via wasm/avatar.html (this file is registered
 --     as the "aokko" preset there — see wasm/build.sh).

@@ -25,23 +25,23 @@ constexpr const char* kTag = "speech";
 
 // Compile-time defaults — used when no JttsConfig has been written over BLE
 // (fresh device, or empty JSON). Each entry is { display, reading }: the
-// balloon shows `display` (free-form, kanji allowed) while jtts synthesises
-// `reading` (kana only — kanji in a reading are silently skipped). Keeping
-// them separate lets us spell "こんにちは" on screen but pronounce the
-// natural "こんにちわ".
+// balloon shows `display` while jtts synthesises `reading` (kana only — the
+// on-device voice has no dictionary, and non-kana in a reading is skipped).
+// Keeping them separate lets the face show "Hello" while the speaker says
+// the kana reading.
 struct DefaultPhrase {
-    std::string_view display;        // UTF-8
+    std::string_view display;        // UTF-8 shown on the face
     std::u32string_view reading;     // kana for jtts
 };
 constexpr DefaultPhrase kDefaultPhrases[] = {
-    {"こんにちは",        U"こんにちわ"},
-    {"おはよう",          U"おはよー"},
-    {"やっほー",          U"やっほー"},
-    {"あそぼうよ",        U"あそぼーよ"},
-    {"なでなでして",      U"なでなで してー"},
-    {"おなかすいた",      U"おなか すいたー"},
-    {"元気元気！",        U"げんき げんき"},
-    {"スタックチャンです", U"すたっくちゃんです"},
+    {"Hello",          U"こんにちわ"},
+    {"Good morning",   U"おはよー"},
+    {"Hey there",      U"やっほー"},
+    {"Let's play",     U"あそぼーよ"},
+    {"Pet me",         U"なでなで してー"},
+    {"I'm hungry",     U"おなか すいたー"},
+    {"Feeling great!", U"げんき げんき"},
+    {"I'm Stack-chan", U"すたっくちゃんです"},
 };
 
 jtts::Options default_options(std::uint32_t sample_rate)
@@ -69,7 +69,7 @@ void apply_number(float& dst, const cJSON* item)
     if (cJSON_IsNumber(item)) dst = static_cast<float>(item->valuedouble);
 }
 
-// synth は文字列 ("v2"/"classic")。missing / 不明値は現在値を維持。
+// synth is a string ("v2"/"classic"). A missing or unknown value keeps the current one.
 void apply_synth(jtts::Options& opt, const cJSON* item)
 {
     if (!cJSON_IsString(item) || item->valuestring == nullptr) return;
@@ -80,7 +80,7 @@ void apply_synth(jtts::Options& opt, const cJSON* item)
     }
 }
 
-// engine は文字列 ("auto"/"formant"/"unit"/"hmm")。missing / 不明値は現在値を維持。
+// engine is a string ("auto"/"formant"/"unit"/"hmm"). A missing or unknown value keeps the current one.
 void apply_engine(jtts::Options& opt, const cJSON* item)
 {
     if (!cJSON_IsString(item) || item->valuestring == nullptr) return;
@@ -135,13 +135,13 @@ void apply_options_json(jtts::Options& opt, const cJSON* root)
     apply_number(opt.frication_mul, cJSON_GetObjectItemCaseSensitive(root, "frication_mul"));
     apply_number(opt.vibrato_rate_hz, cJSON_GetObjectItemCaseSensitive(root, "vibrato_rate_hz"));
     apply_number(opt.vibrato_cents, cJSON_GetObjectItemCaseSensitive(root, "vibrato_cents"));
-    // やわらかさ系 (V2 のみ有効、bw_scale は Classic でも効く) + 合成方式。
+    // Softness knobs (V2 only, except bw_scale which Classic also honours) plus the synth variant.
     apply_number(opt.glottal_oq, cJSON_GetObjectItemCaseSensitive(root, "glottal_oq"));
     apply_number(opt.tilt_db, cJSON_GetObjectItemCaseSensitive(root, "tilt_db"));
     apply_number(opt.bw_scale, cJSON_GetObjectItemCaseSensitive(root, "bw_scale"));
     apply_synth(opt, cJSON_GetObjectItemCaseSensitive(root, "synth"));
     apply_engine(opt, cJSON_GetObjectItemCaseSensitive(root, "engine"));
-    // HMM エンジンのみ: ボイス既定ピッチからの半音シフト
+    // HMM engine only: semitone shift from the voice's default pitch.
     apply_number(opt.hmm_half_tone, cJSON_GetObjectItemCaseSensitive(root, "hmm_half_tone"));
 }
 
@@ -185,7 +185,7 @@ void Speech::configure(const std::string& json)
 
     // phrases: array whose elements are either
     //   - a string  "こんにちわ"                       (display == reading), or
-    //   - an object  {"text":"こんにちは","reading":"こんにちわ"}
+    //   - an object  {"text":"Hello","reading":"こんにちわ"}
     // `reading` defaults to `text` when omitted, and vice-versa, so a phrase
     // can supply either field alone.
     const cJSON* phrases = cJSON_GetObjectItemCaseSensitive(root, "phrases");

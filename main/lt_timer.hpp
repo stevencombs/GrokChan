@@ -27,27 +27,27 @@ public:
         std::uint32_t repeat_s = 30;  // overtime re-announcement period
         // Announcement texts: display goes to the balloon (free-form UTF-8),
         // reading is the kana fed to jtts (no kanji dictionary).
-        std::string warn_display = "还剩1分钟";
+        std::string warn_display = "1 minute left";
         std::string warn_reading = "のこり いっぷん です";
         // Short-warning at soon_s before the deadline. Empty → silent
         // (no announcement at this threshold, only warn and just/over
         // remain). Default text is set non-empty so a fresh install gets
         // the 15-second nudge out of the box.
-        std::string soon_display = "还剩15秒";
+        std::string soon_display = "15 seconds left";
         std::string soon_reading = "のこり じゅうごびょう です";
         // Exact-deadline announcement (fires once when remaining_ms first
         // crosses 0). Empty → fall back to over_* so older saved configs
         // hear the same thing they always did.
         std::string just_display;
         std::string just_reading;
-        std::string over_display = "时间到!";
+        std::string over_display = "Time's up!";
         std::string over_reading = "おじかん です";
     };
 
     // Compact JSON override (NVS-persisted, BLE/HTTP-settable):
     //   {"total_s":300,"warn_s":60,"repeat_s":30,
-    //    "warn":{"text":"のこり1分です","reading":"のこり いっぷん です"},
-    //    "over":{"text":"時間です!","reading":"おじかん です"}}
+    //    "warn":{"text":"1 minute left","reading":"のこり いっぷん です"},
+    //    "over":{"text":"Time's up!","reading":"おじかん です"}}
     // Missing / invalid fields keep their defaults; invalid JSON is ignored.
     // `total_s` (the default talk length) lives in SharedState because the
     // on-device presets also write it — pass `state` to apply it (skipped

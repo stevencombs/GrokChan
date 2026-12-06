@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Kenta IDA <fuga@fugafuga.org>
 // SPDX-License-Identifier: BSL-1.0
 //
-// HMM エンジンのホスト デモ / 検証 CLI。
-//   jtts_hmm_demo labels <かな>                     … ラベルを stdout にダンプ
-//   jtts_hmm_demo synth <voice.htsvoice> <かな> <out.wav> [half_tone] [mora_ms]
+// Host demo / check CLI for the HMM engine.
+//   jtts_hmm_demo labels <kana>                     ... dump labels to stdout
+//   jtts_hmm_demo synth <voice.htsvoice> <kana> <out.wav> [half_tone] [mora_ms]
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>

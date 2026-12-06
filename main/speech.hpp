@@ -41,12 +41,12 @@ public:
 
     // Start a fresh utterance (non-blocking — M5.Speaker queues it).
     // `seed` selects which phrase to speak (seed % phrase count). Returns the
-    // *display* text (発話内容) of the chosen phrase so the caller can show a
-    // matching balloon — synthesis uses that phrase's separate *reading*
-    // (発声内容, kana). Returns an empty string only when there are no phrases.
+    // *display* text of the chosen phrase so the caller can show a matching
+    // balloon — synthesis uses that phrase's separate *reading* (kana).
+    // Returns an empty string only when there are no phrases.
     std::string babble(std::uint32_t seed);
 
-    // Speak an arbitrary kana string (発声内容; jtts has no kanji dictionary).
+    // Speak an arbitrary kana string (jtts has no dictionary, so this must be kana).
     // Same synthesis + envelope path as babble() so the avatar's mouth moves.
     // Cuts off any in-flight utterance. Returns false when synthesis failed
     // or the reading contained nothing speakable. Caller-side balloon text is
@@ -69,11 +69,10 @@ private:
     // PCM kept alive while M5.Speaker plays it asynchronously.
     std::vector<std::int16_t> pcm_;
 
-    // A single babble phrase. `display` (発話内容) is the UTF-8 text shown in
-    // the balloon — free-form, may contain kanji/punctuation. `reading`
-    // (発声内容) is the kana fed to jtts for synthesis (jtts has no kana-to-
-    // phoneme dictionary, so kanji in a reading are silently skipped). The
-    // two are decoupled on purpose so "こんにちは" can be read "こんにちわ".
+    // A single babble phrase. `display` is the UTF-8 text shown in the
+    // balloon. `reading` is the kana fed to jtts for synthesis (jtts has no
+    // dictionary, so non-kana in a reading is silently skipped). The two are
+    // decoupled on purpose so "Hello" can be read as "こんにちわ".
     struct Phrase {
         std::string display;
         std::u32string reading;
@@ -81,7 +80,7 @@ private:
 
     // Voice preset + babble phrase list. configure() can overwrite these at
     // boot; otherwise they hold the compile-time defaults (Female child
-    // preset, ~8 short Japanese phrases).
+    // preset, ~8 short phrases with kana readings).
     jtts::Options opts_;
     std::vector<Phrase> phrases_;
     bool initialised_{false};

@@ -208,7 +208,7 @@ void run_happy_dance(SharedState& state, bool move_servos, float back_yaw, float
     static std::atomic<bool> balloon_in_flight{false};
 
     // Wi-Fi state edge detection: while disconnected we pin a persistent
-    // "Wi-Fi: 已断开" balloon and suppress babble; when it reconnects we
+    // "Wi-Fi offline" balloon and suppress babble; when it reconnects we
     // clear the balloon so normal demo behaviour resumes.
     bool wifi_warning_active = false;
 
@@ -502,7 +502,7 @@ void run_happy_dance(SharedState& state, bool move_servos, float back_yaw, float
                 // Mouth opens with the current speech envelope; closed while silent.
                 g_state->face.mouth_open.store(speech.current_mouth_open(), std::memory_order_relaxed);
 
-                // The "Wi-Fi: 已断开" balloon and the babble suppression below only
+                // The "Wi-Fi offline" balloon and the babble suppression below only
                 // make sense when the assistant actually needs the network — i.e.
                 // when the conversation backend (OpenAI / Gemini / XiaoZhi) is on.
                 // With conversation disabled the demo is fully self-contained
@@ -512,7 +512,7 @@ void run_happy_dance(SharedState& state, bool move_servos, float back_yaw, float
                 if (!wifi_ok && !wifi_warning_active) {
                     speech.stop();
                     // hold_ms = UINT32_MAX so the balloon stays put until we clear it.
-                    g_state->set_balloon_text("Wi-Fi: 已断开", /*hold_ms=*/UINT32_MAX);
+                    g_state->set_balloon_text("Wi-Fi offline", /*hold_ms=*/UINT32_MAX);
                     balloon_in_flight.store(false, std::memory_order_release);
                     wifi_warning_active = true;
                 } else if (wifi_ok && wifi_warning_active) {
@@ -528,8 +528,8 @@ void run_happy_dance(SharedState& state, bool move_servos, float back_yaw, float
                 if (!wifi_warning_active && now_ms >= next_speech_ms && !speech.is_speaking() &&
                     !balloon_in_flight.load(std::memory_order_acquire)) {
                     // Speak a phrase and show ITS display text in the balloon —
-                    // babble() returns the display (発話内容) of the same phrase
-                    // it synthesises (発声内容), so screen and voice always match.
+                    // babble() returns the display text of the same phrase it
+                    // synthesises, so the balloon and the voice always match.
                     const std::string display = speech.babble(esp_random());
                     if (!display.empty()) {
                         balloon_in_flight.store(true, std::memory_order_release);
@@ -583,7 +583,7 @@ void run_happy_dance(SharedState& state, bool move_servos, float back_yaw, float
                 // Petting shows shyness, not plain happiness.
                 head_pet_overlay_cmd = g_state->request_face_overlay(avatar::Expression::Affection, 0);
                 balloon_in_flight.store(true, std::memory_order_release);
-                g_state->set_balloon_text("摸摸♡", /*hold_ms=*/2200,
+                g_state->set_balloon_text("Petting", /*hold_ms=*/2200,
                                           [] { balloon_in_flight.store(false, std::memory_order_release); });
 
                 const auto pose =
@@ -680,7 +680,7 @@ void run_happy_dance(SharedState& state, bool move_servos, float back_yaw, float
                 g_state->request_face_overlay(avatar::Expression::Affection,
                                               avatar::ExpressionController::kDefaultOverlayHoldMs);
                 balloon_in_flight.store(true, std::memory_order_release);
-                g_state->set_balloon_text("摸摸♡", /*hold_ms=*/2200,
+                g_state->set_balloon_text("Petting", /*hold_ms=*/2200,
                                           [] { balloon_in_flight.store(false, std::memory_order_release); });
 
                 // Head-wobble writes servo targets — skip it entirely when an

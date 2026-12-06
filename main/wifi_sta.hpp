@@ -11,7 +11,7 @@ namespace stackchan::app {
 
 // Start the Wi-Fi station using credentials from cfg. If cfg.wifi_ssid is empty
 // the driver is initialised but no connection is attempted; wifi_is_connected()
-// will stay false and demo_loop will show the "Wi-Fi: 切断中" balloon.
+// will stay false and demo_loop will show the "Wi-Fi offline" balloon.
 //
 // Returns as soon as the driver is started — connection happens asynchronously.
 void wifi_start(const config::DeviceConfig& cfg);
@@ -24,7 +24,7 @@ bool wifi_is_connected();
 // AP and use the existing wifi_config HTTP settings page to configure home
 // Wi-Fi. STA stays attempting reconnect, so a successful STA association does
 // not tear the AP down — the user can keep editing settings until they tap
-// "AP mode" again on the device UI.
+// "Stop AP mode" again on the device UI.
 //
 // Enable also (idempotently) starts wifi_config_service, flips it into
 // provisioning mode (require_auth bypass + provisioning_mode flag in

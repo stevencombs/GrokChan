@@ -70,13 +70,13 @@ async def test_synthesize_posts_text_to_tts_and_resamples_to_device_rate():
     transport = httpx.MockTransport(handler)
     engine = Qwen3Engine(url="http://test.local:8100", transport=transport)
 
-    pcm = await _collect_pcm(engine.synthesize("你好"))
+    pcm = await _collect_pcm(engine.synthesize("Hello"))
 
     assert captured == [
         {
             "method": "POST",
             "path": "/tts",
-            "json": '{"text":"你好"}',
+            "json": '{"text":"Hello"}',
         }
     ]
     decoded = array.array("h")
@@ -94,7 +94,7 @@ async def test_qwen3_streaming_yields_pcm_chunks_as_they_arrive():
 
     engine = Qwen3Engine(transport=httpx.MockTransport(handler))
 
-    chunks = [chunk async for chunk in engine.synthesize("你好")]
+    chunks = [chunk async for chunk in engine.synthesize("Hello")]
 
     assert len(chunks) == 2
     decoded = array.array("h")

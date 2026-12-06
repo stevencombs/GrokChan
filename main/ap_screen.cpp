@@ -160,7 +160,7 @@ bool draw(M5GFX& display)
                                 : &fonts::efontCN_16);
         display.setTextColor(TFT_BLACK, TFT_WHITE);
         display.setTextDatum(lgfx::textdatum_t::top_center);
-        display.drawString("Wi-Fi 配网模式", W / 2, top_margin);
+        display.drawString("Wi-Fi setup", W / 2, top_margin);
     }
 
     // QR. Version 0 = auto-pick by payload length. The payload is ≤ 80
@@ -195,7 +195,7 @@ bool draw(M5GFX& display)
 
     // Exit button (touch boards only). Red so it reads as "stop/cancel"
     // rather than a neutral CTA — same colour treatment as device_ui's
-    // "AP モード（停止）" button when AP is up.
+    // "Stop AP mode" button when AP is up.
     if (btn_w > 0 && btn_h > 0) {
         const std::uint16_t red = display.color565(200, 90, 60);
         display.fillRoundRect(btn_x, btn_band_y, btn_w, btn_h, 6, red);
@@ -203,7 +203,7 @@ bool draw(M5GFX& display)
                                 : &fonts::efontCN_16);
         display.setTextColor(TFT_WHITE, red);
         display.setTextDatum(lgfx::textdatum_t::middle_center);
-        display.drawString("关闭 AP 模式",
+        display.drawString("Stop AP mode",
                            btn_x + btn_w / 2, btn_band_y + btn_h / 2);
     }
     display.endWrite();

@@ -100,7 +100,7 @@ async def run(args):
             record("initial_fixture_start")
             await send_pcm(initial)
         else:
-            await bridge.send_text("请用中文从一数到三十，语速慢一点。")
+            await bridge.send_text("Count from one to thirty, slowly.")
         await asyncio.wait_for(first_audio.wait(), 30)
         if interruption:
             await asyncio.sleep(0.3)

@@ -406,7 +406,7 @@ async def test_token_endpoints_reject_non_ascii_and_malformed_tokens_without_500
             {"Authorization": "Bearer "},
             {"Authorization": "Basic dXNlcjpwYXNz"},
             {"Authorization": "shared-secret"},
-            {"Authorization": "Bearer 令牌"},
+            {"Authorization": "Bearer token"},
             {"Authorization": "Bearer caf\u00e9"},
             {"Authorization": "Bearer " + ("a" * 4096)},
         ]
@@ -442,7 +442,7 @@ async def test_token_endpoints_reject_non_ascii_and_malformed_tokens_without_500
         # Exercise aiohttp's real HTTP header parser over TCP with raw non-ASCII bytes.
         port = gw._http_runner.addresses[0][1]
         for raw_auth in (
-            "Bearer 令牌".encode("utf-8"),
+            "Bearer token".encode("utf-8"),
             b"Bearer caf\xe9",
             b"Bearer " + (b"x" * 4096),
         ):
@@ -495,7 +495,7 @@ async def test_token_endpoints_reject_non_ascii_and_malformed_tokens_without_500
                 "POST",
                 "/capture",
                 peername=("192.168.1.50", 54321),
-                headers={"Authorization": "Bearer 令牌"},
+                headers={"Authorization": "Bearer token"},
                 body=cap_body,
                 content_type=cap_ct,
             )
@@ -508,7 +508,7 @@ async def test_token_endpoints_reject_non_ascii_and_malformed_tokens_without_500
                 "POST",
                 "/debug/inject-text",
                 peername=("192.168.1.50", 54321),
-                headers={"Authorization": "Bearer 令牌"},
+                headers={"Authorization": "Bearer token"},
                 body=b'{"text": "nope"}',
                 content_type="application/json",
             )

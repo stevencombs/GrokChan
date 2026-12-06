@@ -111,18 +111,18 @@ def test_text_qa_passes_when_new_transcript_appears_after_inject():
     gw = FakeGateway()
 
     def add_transcript():
-        gw.status["recent"]["transcripts"] = [{"text": "现在是三点整", "at": 99.0}]
+        gw.status["recent"]["transcripts"] = [{"text": "It is three o'clock", "at": 99.0}]
 
     gw.on_sleep = add_transcript
     result = gw.make_checker(timeout_s=15.0).check_text_qa()
     assert result.passed is True
     assert gw.injected == [TEXT_QA_PROMPT]
-    assert "现在是三点整" in result.detail
+    assert "It is three o'clock" in result.detail
 
 
 def test_text_qa_ignores_stale_transcripts_and_times_out():
     gw = FakeGateway()
-    gw.status["recent"]["transcripts"] = [{"text": "旧回应", "at": 50.0}]
+    gw.status["recent"]["transcripts"] = [{"text": "old reply", "at": 50.0}]
     result = gw.make_checker(timeout_s=15.0).check_text_qa()
     assert result.passed is False
     assert "without a new transcript" in result.detail
@@ -153,7 +153,7 @@ def test_voice_wake_passes_when_wake_count_increases():
 
 
 def test_voice_wake_adds_say_audio_device_from_env(monkeypatch):
-    monkeypatch.setenv("STACKCHAN_E2E_SAY_DEVICE", "机器人麦克风")
+    monkeypatch.setenv("STACKCHAN_E2E_SAY_DEVICE", "Robot mic")
     gw = FakeGateway()
 
     def wake():
@@ -163,7 +163,7 @@ def test_voice_wake_adds_say_audio_device_from_env(monkeypatch):
     result = gw.make_checker().check_voice_wake()
     assert result.passed is True
     assert "-a" in gw.cmds[0]
-    assert gw.cmds[0][gw.cmds[0].index("-a") + 1] == "机器人麦克风"
+    assert gw.cmds[0][gw.cmds[0].index("-a") + 1] == "Robot mic"
 
 
 def test_voice_wake_fails_when_say_command_missing():
@@ -175,7 +175,7 @@ def test_voice_wake_fails_when_say_command_missing():
 
 
 def test_voice_wake_hints_device_listing_when_say_device_fails(monkeypatch):
-    monkeypatch.setenv("STACKCHAN_E2E_SAY_DEVICE", "不存在的设备")
+    monkeypatch.setenv("STACKCHAN_E2E_SAY_DEVICE", "missing device")
     gw = FakeGateway()
     gw.cmd_results["say"] = (1, "Could not find audio device")
     result = gw.make_checker().check_voice_wake()
@@ -254,7 +254,7 @@ def test_run_all_default_skips_voice_and_runs_music():
     gw.status["recent"]["transcripts"] = []
 
     def add_transcript():
-        gw.status["recent"]["transcripts"] = [{"text": "好的", "at": 9.0}]
+        gw.status["recent"]["transcripts"] = [{"text": "Okay", "at": 9.0}]
 
     gw.on_sleep = add_transcript
     results = gw.make_checker().run_all()

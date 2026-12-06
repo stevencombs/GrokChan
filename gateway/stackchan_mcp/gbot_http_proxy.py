@@ -65,10 +65,11 @@ FOLLOW_BUSY_IDLE_S = float(os.getenv("STACKCHAN_GBOT_FOLLOW_BUSY_IDLE_S", "100")
 FOLLOW_MAX = int(os.getenv("STACKCHAN_GBOT_FOLLOW_MAX", "4"))
 FIRST_TIMEOUT_S = float(os.getenv("STACKCHAN_GBOT_FIRST_TIMEOUT", "30"))
 SEND_TIMEOUT_S = send_timeout_s()
+# Short cues that a reply is still a status update ("I'm looking"), not the answer.
 _BUSY_TOKENS = (
-    "派", "调研", "我去", "去翻", "去查", "去搜", "稍等", "等我",
-    "正在", "交给", "助手", "马上", "先去", "帮你看", "翻一下",
-    "去看看", "去问", "先说",
+    "let me", "one moment", "hang on", "looking into", "looking that up",
+    "i'll check", "i'll look", "i'll search", "searching", "checking",
+    "give me a", "hold on", "be right back", "on it",
 )
 
 _SENT_RE = re.compile(r"(?s)(.+?(?:[。！？!?]+|\n+))")

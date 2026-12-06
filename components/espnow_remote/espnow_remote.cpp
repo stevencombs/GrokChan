@@ -22,13 +22,14 @@ namespace {
 
 constexpr const char* kTag = "espnow-rx";
 
-// 受信フィルタ用に自機 ID とハンドラを保持 (esp-now の C コールバックは
-// ユーザ ポインタを渡せないため、この翻訳単位内の静的で受け渡す)。
+// This unit's id and the handler, kept for the receive filter. The esp-now
+// C callback cannot take a user pointer, so they live as statics in this file.
 std::uint8_t g_receiver_id = 1;
 PoseHandler g_handler;
 
-// espressif/esp-now の受信コールバック。ライブラリがフレーム ヘッダを剥がした
-// 8 バイト ペイロードが渡る。target-id フィルタを通ったものだけ g_handler へ。
+// espressif/esp-now receive callback. The library has stripped the frame
+// header, so this is the 8-byte payload. Only packets that pass the
+// target-id filter are given to g_handler.
 esp_err_t on_recv(std::uint8_t* src, void* data, size_t size, wifi_pkt_rx_ctrl_t* rx)
 {
     if (size < 8) {
@@ -38,7 +39,7 @@ esp_err_t on_recv(std::uint8_t* src, void* data, size_t size, wifi_pkt_rx_ctrl_t
     const auto* p = static_cast<const std::uint8_t*>(data);
     const std::uint8_t tid = p[0];
     if (tid != 0 && tid != g_receiver_id) {
-        return ESP_OK;  // 他機宛
+        return ESP_OK;  // addressed to another unit
     }
     Pose pose;
     pose.target_id = tid;
@@ -55,8 +56,8 @@ esp_err_t on_recv(std::uint8_t* src, void* data, size_t size, wifi_pkt_rx_ctrl_t
 
 tl::expected<void, esp_err_t> wifi_init_fixed_channel(int ch)
 {
-    // esp_netif / event loop は M5.begin 等で既に上がっている可能性がある。
-    // 二重初期化の ESP_ERR_INVALID_STATE は許容する。
+    // esp_netif and the event loop may already be up (M5.begin and similar).
+    // A second init returning ESP_ERR_INVALID_STATE is accepted.
     esp_err_t e = esp_netif_init();
     if (e != ESP_OK && e != ESP_ERR_INVALID_STATE) return tl::unexpected(e);
     e = esp_event_loop_create_default();
@@ -68,8 +69,8 @@ tl::expected<void, esp_err_t> wifi_init_fixed_channel(int ch)
     if ((e = esp_wifi_set_storage(WIFI_STORAGE_RAM)) != ESP_OK) return tl::unexpected(e);
     if ((e = esp_wifi_set_mode(WIFI_MODE_STA)) != ESP_OK) return tl::unexpected(e);
     if ((e = esp_wifi_start()) != ESP_OK) return tl::unexpected(e);
-    // 混雑モードで一旦ロックしてから信道固定 (M5Stack hal_espnow と同手順)。
-    // AP には connect しない — 固定チャネルを保つため。
+    // Lock the radio in promiscuous mode, then pin the channel (same sequence
+    // as M5Stack hal_espnow). Do not connect to an AP, or the channel will move.
     esp_wifi_set_promiscuous(true);
     if ((e = esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE)) != ESP_OK) return tl::unexpected(e);
     esp_wifi_set_promiscuous(false);
@@ -92,7 +93,7 @@ tl::expected<void, esp_err_t> start(const ReceiverConfig& cfg, PoseHandler on_po
         return r;
     }
 
-    // M5Stack 公式 hal_espnow と同一設定 (生パケット互換: forward 無効・data 受信有効)。
+    // Same settings as official M5Stack hal_espnow (raw packets: forward off, data receive on).
     espnow_config_t ec = ESPNOW_INIT_CONFIG_DEFAULT();
     ec.forward_enable = false;
     ec.forward_switch_channel = false;

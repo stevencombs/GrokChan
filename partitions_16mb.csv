@@ -1,18 +1,21 @@
-# ESP-IDF Partition Table (16 MB flash ボード: CoreS3 / stopwatch)
-# 8 MB 共通表 (partitions.csv) とはレイアウトが異なる — この表への移行は
-# USB 書き込み必須で、storage 上のデータ (顔バイトコード / 音声 DB) は
-# 引き継がれない (再アップロードが必要)。nvs / otadata / phy_init は
-# ブートローダが参照する固定オフセットなので変えないこと。
+# ESP-IDF partition table (16 MB flash boards: CoreS3 / stopwatch)
+# Layout differs from the shared 8 MB table (partitions.csv). Moving to this
+# table requires a USB flash, and data on storage (face bytecode / voice DB)
+# is not kept (re-upload it). Do not move nvs / otadata / phy_init: the
+# bootloader uses those fixed offsets.
 # Name,   Type, SubType, Offset,   Size,     Flags
 nvs,      data, nvs,     0x9000,   0x4000,
 otadata,  data, ota,     0xd000,   0x2000,
 phy_init, data, phy,     0xf000,   0x1000,
 ota_0,    app,  ota_0,   0x10000,  0x400000,
 ota_1,    app,  ota_1,   0x410000, 0x400000,
-# storage 原先放旧版脸部动画资源，现只作 avatar_vm / voice_db 的专用 NVS。
-# 大小与偏移保持不变：OTA 不会改写分区表，改动会让已出货设备与新固件对不上。
-# 本板型无独立 voice 分区，HMM 入口必须拒绝写入，不得占用待机 OTA 槽。
+# storage used to hold the old face-animation assets. It is now the dedicated
+# NVS partition for avatar_vm / voice_db. Size and offset stay put: OTA does
+# not rewrite the partition table, and a change would make shipped devices
+# disagree with new firmware. This board has no separate voice partition, so
+# the HMM store must refuse writes and must not use the standby OTA slot.
 storage,  data, spiffs,  0x810000, 0x5a0000,
-# mn5q8_cn 完整 srmodels.bin 实测 2,203,819 字节，加 128 KB 余量后
-# 64 KB 对齐为 0x240000（余量 155,477 字节）。mn6/mn7 装不下。
+# A full mn5q8_cn srmodels.bin measured 2,203,819 bytes. With 128 KB of spare
+# room, 64 KB alignment makes this 0x240000 (155,477 bytes left). mn6/mn7
+# do not fit.
 model,    data, spiffs,  0xdb0000, 0x240000,

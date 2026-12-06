@@ -181,4 +181,4 @@ def test_intro_line_uses_the_public_robot_name():
     from stackchan_mcp.demo_reactions import INTRO_LINE
 
     assert "Groki" in INTRO_LINE
-    assert "Grok，" not in INTRO_LINE
+    assert "Grok," not in INTRO_LINE

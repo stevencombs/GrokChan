@@ -4,9 +4,10 @@
 
 namespace stackchan::app {
 
-// ESP-NOW PoC を起動する(無限ループ・戻らない)。CONFIG_STACKCHAN_ESPNOW_POC
-// 無効時は no-op。WiFi は自前で STA + 固定チャネル初期化する(通常起動の WiFi は
-// 使わない前提 = 専用モード)。
+// Start the ESP-NOW proof of concept (loops forever, does not return).
+// No-op when CONFIG_STACKCHAN_ESPNOW_POC is off. Wi-Fi is brought up here as
+// STA on a fixed channel. This is a dedicated mode and does not use the
+// normal boot Wi-Fi.
 void espnow_poc_run();
 
 }  // namespace stackchan::app

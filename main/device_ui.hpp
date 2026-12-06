@@ -37,7 +37,7 @@ void handle_flick(int dx, int dy);
 // Open / close the UI without going through a tap. Used by physical-button
 // inputs (e.g. StopWatch's BtnA) when the corner of a round panel makes the
 // tap-to-open hot zone awkward to hit. Mirrors the open/close behaviour of
-// a tap in the avatar's top-right corner: load staged values + show 情報
+// a tap in the avatar's top-right corner: load staged values + show Info
 // when opening, drop range mode + close when closing.
 void toggle();
 bool active();
