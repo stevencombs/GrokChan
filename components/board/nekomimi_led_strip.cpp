@@ -5,6 +5,8 @@
 
 #include <esp_heap_caps.h>
 #include <esp_log.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 #include <led_strip.h>
 #include <led_strip_rmt.h>
 
@@ -105,6 +107,20 @@ void NekomimiLedStrip::set(std::size_t index, std::uint8_t r, std::uint8_t g, st
     buf_[index * 3 + 0] = g;
     buf_[index * 3 + 1] = r;
     buf_[index * 3 + 2] = b;
+}
+
+void NekomimiLedStrip::probe_white(int gpio, const char* desc) {
+    ESP_LOGI(kTag, "led probe: trying %s", desc != nullptr ? desc : "gpio");
+    NekomimiLedStrip strip(gpio);
+    if (auto r = strip.begin(); !r) {
+        ESP_LOGW(kTag, "led probe: %s did not start", desc != nullptr ? desc : "gpio");
+        return;
+    }
+    strip.fill(255, 255, 255);
+    (void)strip.show();
+    vTaskDelay(pdMS_TO_TICKS(1500));
+    strip.clear();
+    (void)strip.show();
 }
 
 tl::expected<void, Error> NekomimiLedStrip::show() {

@@ -32,19 +32,19 @@ public:
          std::optional<Si12tTouch>&& touch) noexcept
         : kind_{kind}, expander_{std::move(expander)}, touch_{std::move(touch)}
     {
-        // Stack-chan cat-ear NeoPixel (18 LEDs = 9 per ear) — present on
-        // M5/Takao/AtomNyan bases, but the data line varies: CoreS3 uses
-        // GPIO9 (free pin near the M-BUS), AtomNyan uses GPIO38 (the
-        // available pin on Atomic ECHO BASE's headers). We prefer the
-        // nekomimi strip over the M5-base PY32 ring, whose rear NeoPixels are
-        // currently disabled entirely; the PY32
-        // path can come back via a separate accessor without disturbing
-        // this one. StopWatch (C152) has no nekomimi wiring at all — leave
-        // led_ as nullptr so app_main / led_task null-check naturally.
+        // Official M5Stack StackChan (K151) body LEDs are 12 WS2812C driven
+        // by the PY32 on IO14, not a GPIO. GPIO9 is Port B and only lights
+        // an optional washishi nekomimi. Hardware on f0d65be: the GPIO9
+        // self-test and per-index walk changed neither ear. StopWatch has
+        // no strip. Atom boards keep the GPIO38 nekomimi.
         if (kind_ == BoardKind::StopWatch) {
             return;
         }
-        const int gpio = (kind_ == BoardKind::AtomNyan)
+        if (kind_ == BoardKind::M5Base && expander_) {
+            led_ = std::make_unique<Py32LedStrip>(*expander_, kM5LedCount);
+            return;
+        }
+        const int gpio = (kind_ == BoardKind::AtomNyan || kind_ == BoardKind::AtomS3)
                              ? NekomimiLedStrip::kDataGpioAtomNyan
                              : NekomimiLedStrip::kDataGpioCoreS3;
         led_ = std::make_unique<NekomimiLedStrip>(gpio);
