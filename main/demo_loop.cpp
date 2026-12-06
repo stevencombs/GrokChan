@@ -160,6 +160,12 @@ constexpr const char* kTag = "stackchan";
                                  static_cast<float>(M5.Display.height()) * 0.5f);
 
     bool overlay_owns_gesture = false;
+    // One wake per finger contact. A second press edge inside the same
+    // tap was closing the session before the greeting played, and the
+    // capacitive jitter was classified as a stroke (the heart face).
+    bool wake_contact = false;
+    std::uint32_t wake_ready_ms = 0;
+    std::uint32_t lcd_block_pet_until = 0;
 
     for (;;) {
         // Camera session in progress: every In_I2C touch (M5.update's
@@ -263,11 +269,14 @@ constexpr const char* kTag = "stackchan";
             if (td.wasFlicked()) {
                 app::screens::handle_flick(td.distanceX(), td.distanceY());
             }
+            if (td.isPressed() || td.wasPressed()) {
+                lcd_block_pet_until = now_ms + 800;
+            }
             if (td.wasPressed()) {
                 const bool consumed = app::screens::handle_tap(td.x, td.y);
                 if (consumed) {
                     overlay_owns_gesture = true;
-                } else {
+                } else if (!wake_contact && now_ms >= wake_ready_ms) {
                     // Face tap wakes the assistant. While it is already
                     // speaking, also interrupt the reply so the mic can
                     // come back. Corner taps and the settings UI consume
@@ -276,11 +285,27 @@ constexpr const char* kTag = "stackchan";
                     if (barge_in_armed) {
                         g_state->barge_in_request.store(true, std::memory_order_relaxed);
                     }
+                    wake_contact = true;
+                    if (g_state->clear_face_overlay_if(gesture_overlay_cmd)) {
+                        gesture_overlay_cmd = 0;
+                    }
+                    if (g_state->clear_face_overlay_if(head_pet_overlay_cmd)) {
+                        head_pet_overlay_cmd = 0;
+                    }
+                    ESP_LOGI(kTag, "screen tap → wake");
                 }
             }
+            if (wake_contact && !td.isPressed()) {
+                wake_contact = false;
+                wake_ready_ms = now_ms + 750;
+                lcd_block_pet_until = now_ms + 800;
+            }
+            // Hold expression gestures off through the contact and a short
+            // settle, so this tap cannot become the heart face.
+            const bool suppress_expression = wake_contact || now_ms < wake_ready_ms;
             const groki_motion::Policy face_policy{
                 .expressions_enabled = !conv_speaking,
-                .overlay_owns_panel = overlay_owns_gesture || app::screens::overlay_active(),
+                .overlay_owns_panel = overlay_owns_gesture || app::screens::overlay_active() || suppress_expression,
             };
 
             groki_motion::TouchSample touch{};
@@ -390,7 +415,9 @@ constexpr const char* kTag = "stackchan";
         // While the conversation is thinking / speaking it owns the avatar —
         // stand down completely.
         if (!allow_idle_demo) {
-            vTaskDelay(pdMS_TO_TICKS(100));
+            // Keep polling the touch panel. A 100 ms gap was missing taps
+            // that landed while the bot was thinking or speaking.
+            vTaskDelay(pdMS_TO_TICKS(20));
             continue;
         }
 
@@ -474,7 +501,10 @@ constexpr const char* kTag = "stackchan";
                 // A light touch counts as attention too: any touch immediately wakes it from idle decay.
                 g_state->note_face_activity();
             }
-            if (firmly_touched && !head_pet_touch_active && !external_servo_control) {
+            // A finger on the LCD couples into the head sensor and was
+            // showing the heart with no voice session behind it.
+            if (firmly_touched && !head_pet_touch_active && !external_servo_control &&
+                now_ms >= lcd_block_pet_until) {
                 if (!head_pet_restore_pending) {
                     head_pet_prev_yaw = g_state->servo.target_yaw_deg.load(std::memory_order_relaxed);
                     head_pet_prev_pitch = g_state->servo.target_pitch_deg.load(std::memory_order_relaxed);

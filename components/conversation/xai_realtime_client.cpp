@@ -213,9 +213,11 @@ public:
 
     tl::expected<void, ConversationError> push_audio(std::span<const std::int16_t> pcm)
     {
-        if (state_.load(std::memory_order_relaxed) != ConversationState::Listening) {
-            // Not an error: the coordinator may still be draining the mic
-            // after speech_stopped. Drop silently.
+        const auto st = state_.load(std::memory_order_relaxed);
+        // Thinking still accepts audio. The wake phrase is often the next
+        // thing the user says while the previous noise turn is open, and
+        // dropping those samples was why "retro bot" only sometimes landed.
+        if (st != ConversationState::Listening && st != ConversationState::Thinking) {
             ESP_LOGD(kTag, "push_audio dropped (state != Listening)");
             return {};
         }
@@ -665,8 +667,9 @@ private:
 
         cJSON* vad = cJSON_AddObjectToObject(session, "turn_detection");
         cJSON_AddStringToObject(vad, "type", "server_vad");
-        // End the user's turn sooner. The server default waits 500 ms of silence.
-        cJSON_AddNumberToObject(vad, "silence_duration_ms", 250);
+        // Long enough that "retro" and "bot" stay one turn. The server
+        // default is 500 ms; 250 was cutting the phrase in half.
+        cJSON_AddNumberToObject(vad, "silence_duration_ms", 400);
 
         cJSON* audio = cJSON_AddObjectToObject(session, "audio");
         cJSON* in = cJSON_AddObjectToObject(audio, "input");
@@ -675,7 +678,6 @@ private:
         cJSON* tr = cJSON_AddObjectToObject(in, "transcription");
         cJSON_AddStringToObject(tr, "language_hint", "en");
         cJSON* keyterms = cJSON_AddArrayToObject(tr, "keyterms");
-        cJSON_AddItemToArray(keyterms, cJSON_CreateString("hey retro bot"));
         cJSON_AddItemToArray(keyterms, cJSON_CreateString("retro bot"));
 
         cJSON* out = cJSON_AddObjectToObject(audio, "output");

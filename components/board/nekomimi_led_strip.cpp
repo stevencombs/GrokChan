@@ -45,17 +45,19 @@ tl::expected<void, Error> NekomimiLedStrip::begin()
 
     // 18 LEDs × 24 bits + reset = 433 symbols. The first encode fills the
     // whole DMA buffer before the wire starts, so 512 symbols clocks every
-    // LED with no mid-frame refill. A 4 KB buffer taken before httpd steals
-    // the one 12 KB internal block and the settings server never starts.
-    // Use DMA only once that block is already gone (largest leftover is
-    // under 12 KB and still holds 2 KB). Otherwise stay on RMT memory.
+    // LED with no mid-frame refill. A 2 KB DMA buffer is safe when the
+    // largest block is already under 12 KB (httpd has its stack) or when
+    // the block is large enough to spare 2 KB and still leave 12 KB.
+    // A leftover around 16–24 KB used to miss both tests and fall back to
+    // a 192-symbol copy that underruns, so only the left LEDs latched.
     struct Attempt {
         std::uint32_t symbols;
         int dma;
     };
     const std::size_t dma_largest =
         heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
-    const bool dma_fits = dma_largest >= 2560 && dma_largest < 12 * 1024;
+    const bool dma_fits = dma_largest >= 2560 &&
+                          (dma_largest < 12 * 1024 || dma_largest >= 2560 + 12 * 1024);
     const Attempt kAttempts[] = {{512, 1}, {192, 0}, {48, 0}};
 
     esp_err_t err = ESP_FAIL;

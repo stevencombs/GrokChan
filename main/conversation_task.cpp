@@ -419,7 +419,7 @@ private:
                 "Always speak English. Never speak Chinese or Japanese. "
                 "Speak the answer yourself. A tool call does not replace speaking. "
                 "You look up weather, news, and other facts with web search on this robot. "
-                "Stay quiet until the user says hey retro bot or taps your screen. "
+                "Stay quiet until the user says retro bot or taps your screen. "
                 "A screen tap already plays an English greeting. Do not repeat that greeting. "
                 "After the greeting, keep talking with them until they tap the screen again. "
                 "When the user asks to change the volume, call set_volume, then say the new level.";
@@ -667,7 +667,9 @@ private:
         }
         const std::uint32_t now = now_ms();
         state_.screen_wake_request.store(false, std::memory_order_relaxed);
-        if (now - last_screen_wake_ms_ < 450) return;
+        // One messy tap used to open the session and then close it on the
+        // next press edge, which discarded the greeting.
+        if (now - last_screen_wake_ms_ < 700) return;
 
         // Awake, or still speaking after the window slid: this tap ends it.
         // A Thinking turn that is still asleep is noise, and a tap opens.
@@ -731,11 +733,15 @@ private:
             break;
         case Local::Thinking:
             // Asleep turns are buffered until the transcript shows the wake
-            // phrase. Give up if that transcript never arrives.
+            // phrase. Keep uploading audio so the rest of "retro bot" still
+            // reaches the server while that transcript is in flight.
             if (hold_for_wake_ && now_ms() - thinking_since_ms_ > kWakeHoldMs) {
                 ESP_LOGI(kTag, "no wake phrase — staying quiet");
                 reject_unwoken_turn();
                 break;
+            }
+            if (hold_for_wake_) {
+                service_mic();
             }
             if (!thinking_face_released_ && now_ms() - thinking_since_ms_ > kThinkingFaceMs) {
                 thinking_face_released_ = true;
@@ -1077,11 +1083,18 @@ private:
             if (discard_reply_) break;
             ESP_LOGI(kTag, "user: %s", ev.text.c_str());
             state_.note_face_activity();
-            if (wake_phrase(ev.text)) {
+            if (accept_wake_transcript(ev.text)) {
                 ESP_LOGI(kTag, "wake phrase heard");
+                wake_fragment_.clear();
+                wake_fragment_ms_ = 0;
                 mark_awake();
             } else if (session_awake()) {
                 mark_awake();
+            } else {
+                // "retro" and "bot" often arrive as two turns. Keep the
+                // first half so the next transcript can complete it.
+                wake_fragment_.assign(ev.text);
+                wake_fragment_ms_ = now_ms();
             }
             if (hold_for_wake_) {
                 if (session_awake()) {
@@ -1503,7 +1516,12 @@ private:
     bool await_fresh_audio_{false};
 
     static constexpr std::uint32_t kAwakeWindowMs = 120000;
-    static constexpr std::uint32_t kWakeHoldMs = 4000;
+    // Transcription often lands after the audio. Dropping the turn at 4 s
+    // was cancelling a real "retro bot" whose text had not arrived yet.
+    static constexpr std::uint32_t kWakeHoldMs = 7000;
+    static constexpr std::uint32_t kWakeFragmentMs = 3000;
+    std::string wake_fragment_;
+    std::uint32_t wake_fragment_ms_{0};
 
     bool session_awake() const
     {
@@ -1515,20 +1533,56 @@ private:
         awake_until_ms_ = now_ms() + kAwakeWindowMs;
     }
 
-    // "hey retro bot", "hey retro", "retro bot", and the same words run
-    // together. A lone "retro" does not wake.
+    // "retro bot", "retro-bot", and "retrobot". "hey retro" does not wake.
+    static bool wake_word_at(std::string_view lower, std::string_view word, std::size_t pos)
+    {
+        const bool left = pos == 0 ||
+                          !((lower[pos - 1] >= 'a' && lower[pos - 1] <= 'z') ||
+                            (lower[pos - 1] >= '0' && lower[pos - 1] <= '9'));
+        const std::size_t end = pos + word.size();
+        const bool right = end >= lower.size() ||
+                           !((lower[end] >= 'a' && lower[end] <= 'z') ||
+                             (lower[end] >= '0' && lower[end] <= '9'));
+        return left && right;
+    }
+
     static bool wake_phrase(std::string_view text)
     {
+        std::string lower;
         std::string compact;
+        lower.reserve(text.size());
         compact.reserve(text.size());
         for (unsigned char c : text) {
             if (c >= 'A' && c <= 'Z') c = static_cast<unsigned char>(c - 'A' + 'a');
+            lower.push_back(static_cast<char>(c));
             if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) compact.push_back(static_cast<char>(c));
         }
-        const bool retro = compact.find("retro") != std::string::npos;
-        const bool hey = compact.find("hey") != std::string::npos;
-        const bool bot = compact.find("bot") != std::string::npos;
-        return retro && (hey || bot);
+        if (compact.find("retrobot") != std::string::npos) return true;
+        const bool retro = [&] {
+            for (std::size_t pos = 0; (pos = lower.find("retro", pos)) != std::string::npos; ++pos) {
+                if (wake_word_at(lower, "retro", pos)) return true;
+            }
+            return false;
+        }();
+        if (!retro) return false;
+        for (std::size_t pos = 0; (pos = lower.find("bot", pos)) != std::string::npos; ++pos) {
+            if (wake_word_at(lower, "bot", pos)) return true;
+        }
+        return false;
+    }
+
+    // The server often splits the two words into back-to-back transcripts.
+    bool accept_wake_transcript(std::string_view text) const
+    {
+        if (wake_phrase(text)) return true;
+        if (wake_fragment_.empty() || wake_fragment_ms_ == 0) return false;
+        if (now_ms() - wake_fragment_ms_ > kWakeFragmentMs) return false;
+        std::string joined;
+        joined.reserve(wake_fragment_.size() + 1 + text.size());
+        joined.append(wake_fragment_);
+        joined.push_back(' ');
+        joined.append(text.data(), text.size());
+        return wake_phrase(joined);
     }
 
     void release_wake_hold()
