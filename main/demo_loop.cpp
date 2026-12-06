@@ -23,6 +23,7 @@
 #include "avatar/expression.hpp"
 #include "avatar/expression_controller.hpp"
 #include "battery.hpp"
+#include "hang_diag.hpp"
 #include "groki_motion/face_input.hpp"
 #include "face_intent_map.hpp"
 #include "groki_motion/motion.hpp"
@@ -179,7 +180,12 @@ constexpr const char* kTag = "stackchan";
         }
 
         // Drive M5.update() so M5.Touch / M5.BtnPWR latch their state machines.
-        M5.update();
+        // The touch poll is an internal-I2C transaction; a stall here used to
+        // look the same as a dead console.
+        {
+            DiagSpan update{DiagOwner::Ui, DiagStage::M5UpdateEnter, DiagStage::M5UpdateExit, "m5_update", true};
+            M5.update();
+        }
 
         const std::uint32_t now_ms = static_cast<std::uint32_t>(esp_timer_get_time() / 1000);
 

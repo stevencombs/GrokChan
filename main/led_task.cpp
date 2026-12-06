@@ -12,6 +12,7 @@
 #include <freertos/task.h>
 
 #include "avatar/expression.hpp"
+#include "hang_diag.hpp"
 
 namespace stackchan::app {
 
@@ -96,7 +97,11 @@ void led_task_entry(void* arg)
             paint(strip, right, n, 0, 0, 0);
         }
 
-        (void)strip.show();
+        {
+            DiagSpan refresh{DiagOwner::Led, DiagStage::LedRefreshEnter, DiagStage::LedRefreshExit,
+                             "led_refresh", true};
+            (void)strip.show();
+        }
         vTaskDelayUntil(&last_wake, kPeriodTicks);
     }
 }

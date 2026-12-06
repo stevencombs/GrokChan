@@ -24,6 +24,7 @@
 #include <freertos/task.h>
 
 #include "avatar/expression.hpp"
+#include "hang_diag.hpp"
 #include "avatar/expression_names.hpp"
 #include "board/si12t_touch.hpp"
 #include "conversation/gemini_live_client.hpp"
@@ -897,7 +898,13 @@ private:
         if (M5.Mic.isRecording() < 2) {
             const auto& buf = mic_buf_[mic_read_];
             (void)client_->push_audio(std::span<const std::int16_t>{buf.data(), buf.size()});
-            M5.Mic.record(mic_buf_[mic_read_].data(), mic_buf_[mic_read_].size(), mic_sample_rate_, /*stereo=*/false);
+            {
+                // Streaming path: log the first few calls, then only if one stalls.
+                DiagSpan mic{DiagOwner::Conv, DiagStage::MicRecordEnter, DiagStage::MicRecordExit,
+                             "mic_record", true};
+                M5.Mic.record(mic_buf_[mic_read_].data(), mic_buf_[mic_read_].size(), mic_sample_rate_,
+                              /*stereo=*/false);
+            }
             mic_read_ ^= 1;
         } else {
             vTaskDelay(pdMS_TO_TICKS(5));
@@ -906,7 +913,11 @@ private:
 
     void enter_listening()
     {
-        M5.Speaker.end();
+        {
+            DiagSpan spk{DiagOwner::Conv, DiagStage::ListenSpkEndEnter, DiagStage::ListenSpkEndExit,
+                         "listen_spk_end", false};
+            M5.Speaker.end();
+        }
         vTaskDelay(kI2sSettle);
         state_.face.mouth_open.store(0.0f, std::memory_order_relaxed);
         // Safety net: log_playback_metrics already cleared these on
@@ -927,8 +938,16 @@ private:
         // can't immediately re-trigger now that we're listening again.
         state_.barge_in_request.store(false, std::memory_order_relaxed);
         // Prime the 2-deep mic queue.
-        M5.Mic.record(mic_buf_[0].data(), mic_buf_[0].size(), mic_sample_rate_, /*stereo=*/false);
-        M5.Mic.record(mic_buf_[1].data(), mic_buf_[1].size(), mic_sample_rate_, /*stereo=*/false);
+        {
+            DiagSpan mic0{DiagOwner::Conv, DiagStage::ListenMic0Enter, DiagStage::ListenMic0Exit, "listen_mic0",
+                          false};
+            M5.Mic.record(mic_buf_[0].data(), mic_buf_[0].size(), mic_sample_rate_, /*stereo=*/false);
+        }
+        {
+            DiagSpan mic1{DiagOwner::Conv, DiagStage::ListenMic1Enter, DiagStage::ListenMic1Exit, "listen_mic1",
+                          false};
+            M5.Mic.record(mic_buf_[1].data(), mic_buf_[1].size(), mic_sample_rate_, /*stereo=*/false);
+        }
         mic_read_ = 0;
         set_local(Local::Listening);
     }
