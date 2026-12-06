@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Kenta IDA <fuga@fugafuga.org>
 // SPDX-License-Identifier: BSL-1.0
 //
-// [ESP-NOW PoC] M5Stack 公式 Stack-chan (github.com/m5stack/StackChan) の ESP-NOW
-// リモコン/デバイス間同期プロトコルと互換の送受信を、espressif/esp-now コンポーネントで
-// 実機疎通する。目的: (1) esp-now が ESP-IDF 5.5 でビルド/init できるか、(2) 8 バイト
-// ペイロード [id, yaw i16, pitch i16, speed i16, laser u8] を送受信できるか。
-// 詳細は docs/espnow-m5stackchan-protocol-research.md。
+// [ESP-NOW PoC] Check on device that espressif/esp-now can send and receive
+// the remote / device-sync protocol used by official M5Stack Stack-chan
+// (github.com/m5stack/StackChan). Goals: (1) esp-now builds and inits on
+// ESP-IDF 5.5, (2) an 8-byte payload [id, yaw i16, pitch i16, speed i16,
+// laser u8] goes both ways. See docs/espnow-m5stackchan-protocol-research.md.
 
 #include "sdkconfig.h"
 
@@ -29,10 +29,10 @@
 
 namespace {
 constexpr const char* kTag = "espnow-poc";
-constexpr int kChannel = 1;         // 送受で一致必須 (M5Stack 側メニューと合わせる)
+constexpr int kChannel = 1;         // both ends must match (set the same channel in the M5Stack menu)
 constexpr std::uint8_t kReceiverId = 1;
 
-// 受信コールバック: ライブラリがヘッダを剥がした 8 バイト ペイロードが渡る。
+// Receive callback: the library has already stripped the frame header, so this is the 8-byte payload.
 esp_err_t on_recv(std::uint8_t* src, void* data, size_t size, wifi_pkt_rx_ctrl_t* rx) {
     if (size >= 8) {
         const auto* p = static_cast<const std::uint8_t*>(data);
@@ -62,7 +62,7 @@ void wifi_init_fixed_channel(int ch) {
     ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_start());
-    // 混雑モードで一旦ロックしてから信道固定 (M5Stack hal_espnow と同手順)。
+    // Lock the radio in promiscuous mode, then pin the channel (same sequence as M5Stack hal_espnow).
     ESP_ERROR_CHECK(esp_wifi_set_promiscuous(true));
     ESP_ERROR_CHECK(esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE));
     ESP_ERROR_CHECK(esp_wifi_set_promiscuous(false));
@@ -77,7 +77,7 @@ void espnow_poc_run() {
     espnow_storage_init();
     wifi_init_fixed_channel(kChannel);
 
-    // M5Stack 公式と同一設定 (Arduino/生パケット互換のため forward 無効, data 受信有効)。
+    // Same settings as official M5Stack (forward off, data receive on, so raw Arduino packets match).
     espnow_config_t ec = ESPNOW_INIT_CONFIG_DEFAULT();
     ec.forward_enable = false;
     ec.forward_switch_channel = false;
@@ -91,7 +91,7 @@ void espnow_poc_run() {
     esp_read_mac(mac, ESP_MAC_EFUSE_FACTORY);
     ESP_LOGI(kTag, "MAC " MACSTR " — listening; also broadcasting a test sweep", MAC2STR(mac));
 
-    // 送信疎通確認: broadcast(target-id 0)で yaw を掃引した 8B パケットを 500ms 毎に送出。
+    // Transmit check: every 500 ms, broadcast (target-id 0) an 8-byte packet with a sweeping yaw.
     for (int n = 0;; ++n) {
         std::uint8_t pkt[8];
         const std::int16_t yaw = static_cast<std::int16_t>(((n % 256) - 128) * 10);  // -1280..1270

@@ -1,23 +1,23 @@
 // SPDX-FileCopyrightText: 2026 Kenta IDA <fuga@fugafuga.org>
 // SPDX-License-Identifier: BSL-1.0
 //
-// jtts_synth_demo: ひらがな (UTF-8) を引数で受け取り WAV ファイルに書き出す CLI。
+// jtts_synth_demo: CLI that takes kana (UTF-8) and writes a WAV file.
 //
 // Usage:
 //   jtts_synth_demo "こんにちは" hello.wav [preset] [f0_hz]
 //
 // preset:
-//   m         男性 (デフォルト)
-//   f         女性
-//   child     子供っぽい (高ピッチ + 短い声道)
-//   elderly   老人 (息混じり + ゆっくり震え)
-//   whisper   囁き声 (男声ベース、無声化)
-//   whisper-f 囁き声 (女声ベース)
-//   breathy   息混じり (男声)
-//   breathy-f 息混じり (女声)
-//   tremor    軽い震え声 (歌う寸前の声)
-//   soft / soft-f       やわらかめ (OQ 0.70 + tilt 9 dB + 帯域幅 1.3)
-//   classic / classic-f 旧方式 (インパルス + 並列 BPF)
+//   m         male (default)
+//   f         female
+//   child     childlike (high pitch, short vocal tract)
+//   elderly   older voice (breathy, slow tremor)
+//   whisper   whisper (male base, devoiced)
+//   whisper-f whisper (female base)
+//   breathy   breathy (male)
+//   breathy-f breathy (female)
+//   tremor    light tremor (just short of singing)
+//   soft / soft-f       softer (OQ 0.70 + tilt 9 dB + bandwidth 1.3)
+//   classic / classic-f older method (impulse + parallel band-pass)
 
 #include <cstdio>
 #include <cstdlib>
@@ -118,7 +118,7 @@ int main(int argc, char** argv) {
             opt.vibrato_rate_hz = 5.0f;
             opt.vibrato_cents = 25.0f;
         } else if (p == "soft" || p == "soft-f") {
-            // やわらかめ推奨値のショーケース (Options のコメント参照)。
+            // Showcase of the softer recommended values (see the Options comments).
             opt.voice = (p == "soft") ? V::Male : V::Female;
             opt.glottal_oq = 0.70f;
             opt.tilt_db = 9.0f;

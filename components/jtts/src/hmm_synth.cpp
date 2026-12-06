@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Kenta IDA <fuga@fugafuga.org>
 // SPDX-License-Identifier: BSL-1.0
 //
-// HMM (hts_engine) 合成エンジン。flash mmap / PSRAM 上の .htsvoice イメージを
-// ロードし、かな→full-context ラベル (hts_label.cpp) で合成する。
-// 48 kHz ボイスはネイティブ合成 → FIR 1/3 デシメーションで 16 kHz 化。
+// HMM (hts_engine) synthesis. Load a .htsvoice image from a flash mmap or
+// PSRAM and synthesise from kana via full-context labels (hts_label.cpp).
+// A 48 kHz voice is synthesised natively, then a FIR 1/3 decimator makes 16 kHz.
 //
-// CONFIG_JTTS_ENABLE_HMM が無効なボード (flash に voice を置けない 8 MB 構成)
-// ではスタブになり、hts_engine のコードはリンクされない。
+// On a board with CONFIG_JTTS_ENABLE_HMM off (an 8 MB layout that cannot store
+// a voice) this file is a stub and the hts_engine code is not linked.
 #if defined(ESP_PLATFORM)
 #include "sdkconfig.h"
 #endif

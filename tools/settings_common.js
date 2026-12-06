@@ -16,10 +16,9 @@
 
   // --- UI strings ---------------------------------------------------------
   // English when the host page's <html lang> starts with "en" (the BLE page
-  // sets it from the browser language / its EN-中文 switch); Chinese
-  // otherwise, which keeps the Wi-Fi page (lang="ja") showing the same
-  // messages as before. Read at call time so a language switch applies to
-  // the next message.
+  // sets it from the browser language or its EN / Chinese switch). Otherwise
+  // the other dictionary is used. Read at call time so a language switch
+  // applies to the next message.
   const STRINGS = {
     en: {
       ready: 'Ready: press Ctrl/Cmd+Enter or click "Compile and send" to apply',
@@ -53,35 +52,35 @@
       authClearHint: '(clear scheduled: an empty value is sent on save)',
     },
     zh: {
-      ready: '已就绪：Ctrl/Cmd+Enter 或点「编译并发送」即可生效',
-      noCompiler: '未能加载 DSL 编译器，无法编译',
-      compileErr: '编译错误：{msg}',
-      compiled: '完成，{bytes} 字节，编译 {ms} ms',
-      sentSaved: '{label}发送完成，已向 NVS 保存 {n} 字节{note}',
-      logSentBytes: 'Avatar DSL 发送成功（{n} B）',
-      sentRaw: '{label}发送完成，响应：{raw}',
-      logSent: 'Avatar DSL 发送成功',
-      sendFailed: '{label}发送失败：{err}',
-      logSendFailed: 'Avatar DSL 发送失败：{err}',
-      sendError: '发送错误：{msg}',
-      sending: '发送中…',
-      sendingProgress: '发送中… {sent}/{total} B',
-      textOnly: '{msg}：仅更新了文本',
-      resetConfirm: '将删除 NVS 中的面部覆盖并回到固件内置的 Grok 脸。确定吗？',
-      resetDone: '已删除面部覆盖，真机回到内置 Grok 脸{raw}',
-      logReset: 'Avatar DSL 重置',
-      resetFail: '重置失败：{msg}',
-      logResetFail: 'Avatar DSL 重置失败：{msg}',
-      loaded: '已读取：请点「编译并发送」同步到真机',
-      fileSending: '{name}（{n} B）发送中…',
-      fileProgress: '{name} 发送中… {sent}/{total} B',
-      rangeMode: '范围设置模式: {state}',
-      logRangeOn: '范围设置模式: ON（舵机卸力）',
-      logRangeOff: '范围设置模式: OFF',
-      rangeFail: '切换范围设置模式失败：{msg}',
-      noPosition: '尚未获取舵机位置',
-      authClearConfirm: '将恢复为无认证（空）。保存并重启后生效。确定吗？',
-      authClearHint: '（已预约清除：保存时发送空值）',
+      ready: 'Ready: press Ctrl/Cmd+Enter or click "Compile and send" to apply',
+      noCompiler: 'The DSL compiler failed to load, so nothing can be compiled',
+      compileErr: 'Compile error: {msg}',
+      compiled: 'Done: {bytes} bytes, compiled in {ms} ms',
+      sentSaved: 'Sent {label}and saved {n} bytes to NVS{note}',
+      logSentBytes: 'Avatar DSL sent ({n} B)',
+      sentRaw: 'Sent {label}(response: {raw})',
+      logSent: 'Avatar DSL sent',
+      sendFailed: 'Sending {label}failed: {err}',
+      logSendFailed: 'Avatar DSL send failed: {err}',
+      sendError: 'Send error: {msg}',
+      sending: 'Sending…',
+      sendingProgress: 'Sending… {sent}/{total} B',
+      textOnly: '{msg}: only the text was updated',
+      resetConfirm: 'This deletes the face override in NVS and returns to the Grok face built into the firmware. Continue?',
+      resetDone: 'Face override deleted; the robot is back to the built-in Grok face{raw}',
+      logReset: 'Avatar DSL reset',
+      resetFail: 'Reset failed: {msg}',
+      logResetFail: 'Avatar DSL reset failed: {msg}',
+      loaded: 'Loaded: click "Compile and send" to sync it to the robot',
+      fileSending: 'Sending {name} ({n} B)…',
+      fileProgress: 'Sending {name}… {sent}/{total} B',
+      rangeMode: 'Range setting mode: {state}',
+      logRangeOn: 'Range setting mode: ON (servo torque off)',
+      logRangeOff: 'Range setting mode: OFF',
+      rangeFail: 'Failed to switch range setting mode: {msg}',
+      noPosition: 'Servo position not read yet',
+      authClearConfirm: 'This removes the password (no authentication). It takes effect after Save and restart. Continue?',
+      authClearHint: '(clear scheduled: an empty value is sent on save)',
     },
   };
   function tr(key, params) {

@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Kenta IDA <fuga@fugafuga.org>
 // SPDX-License-Identifier: BSL-1.0
 //
-// ADPCM 版 .jvox の展開検証 + 公開 API (set_voice_db + Engine::Auto) の
-// エンド ツー エンド確認。
+// Check that an ADPCM .jvox expands, and that the public API
+// (set_voice_db plus Engine::Auto) works end to end.
 //
 // Usage: jtts_test_adpcm <units_raw.jvox> <units_adpcm.jvox>
 #include <cmath>
@@ -45,12 +45,12 @@ int main(int argc, char** argv) {
     std::vector<std::uint8_t> dec(want);
     check(jvox::decode_adpcm(adp, dec), "decode_adpcm succeeds");
 
-    // ヘッダ/マークは bit 一致、PCM は量子化誤差のみ (RMS 誤差 < 3% FS)。
-    const std::size_t pcm_off = want - 2;  // 後方から比較するより prefix を検査
+    // Header and marks match bit for bit. PCM differs only by quantisation.
+    const std::size_t pcm_off = want - 2;  // check the prefix rather than comparing from the end
     (void)pcm_off;
     bool prefix_same = true;
-    // pcm ブロック手前まで一致するか: raw のヘッダ部を Db::parse で確かめつつ
-    // 単純比較 (codec バイト 5 は raw=0 / dec=0)。
+    // Confirm the bytes before the pcm block: parse both headers with Db::parse
+    // (codec byte 5 is 0 on the raw blob and 0 after decode).
     auto db_raw = jvox::Db::parse(raw);
     auto db_dec = jvox::Db::parse(dec);
     check(db_raw.has_value() && db_dec.has_value(), "both parse as codec=0");
@@ -58,8 +58,8 @@ int main(int argc, char** argv) {
         prefix_same = db_raw->unit_count() == db_dec->unit_count() &&
                       db_raw->sample_rate() == db_dec->sample_rate();
         check(prefix_same, "header fields match");
-        // 代表単位の波形誤差
-        auto a = db_raw->find(0x0002);  // あ (振幅が大きく NRMSE 比較に適する)
+        // Waveform error on a representative unit.
+        auto a = db_raw->find(0x0002);  // あ (loud, so an NRMSE comparison is meaningful)
         auto b = db_dec->find(0x0002);
         check(a.has_value() && b.has_value() && a->pcm.size() == b->pcm.size(),
               "unit pcm sizes match");
@@ -76,7 +76,7 @@ int main(int argc, char** argv) {
         }
     }
 
-    // 公開 API: DB を差して Engine::Auto で合成 → 単位エンジン経路が動く。
+    // Public API: load the DB and synthesise with Engine::Auto so the unit path runs.
     check(set_voice_db(dec), "set_voice_db(decoded)");
     check(voice_db_units() > 0, "voice_db_units > 0");
     Options opt;
@@ -85,7 +85,7 @@ int main(int argc, char** argv) {
     auto r = synthesize(U"こんにちは", pcm, opt);
     check(r.has_value() && pcm.size() > 8000, "synthesize via Engine::Auto");
     if (argc >= 4) write_wav_mono16(argv[3], pcm, opt.sample_rate_hz);
-    // Formant 強制も生きている
+    // Forcing Formant still works.
     opt.engine = Engine::Formant;
     std::vector<std::int16_t> pcm2;
     r = synthesize(U"こんにちは", pcm2, opt);

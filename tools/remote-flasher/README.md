@@ -5,9 +5,7 @@ SPDX-License-Identifier: BSL-1.0
 
 # remote-flasher
 
-VPN の向こうの開発機 (リモートの Claude Code / CI) から、ホスト LAN に
-ぶら下がっている ESP32 (CoreS3 / AtomS3R など) を flash・モニタするための
-中継ツール。
+A relay for flashing and monitoring an ESP32 on the host LAN (CoreS3, AtomS3R, and similar) from a development machine on the other side of a VPN (a remote Claude Code session, or CI).
 
 ```
 [ remote dev / CI ]                    [ host (LAN) ]                 [ ESP32 ]
@@ -17,156 +15,144 @@ VPN の向こうの開発機 (リモートの Claude Code / CI) から、ホス�
                                             │ WebSocket /ws
                                             ▼
                                        browser tab (Chrome)
-                                       /app/ で開いた Web UI
+                                       Web UI opened at /app/
                                        WebSerial + esptool-js  ──── flash / monitor
 ```
 
-3 つの構成要素から成る:
+Three pieces:
 
-| 役割 | 場所 | 何をするか |
+| Role | Where | What it does |
 |---|---|---|
-| Host server | [server/](server/) | Bun 単一ファイル。`/flash` `/reset` `/monitor` `/ws` `/app/*` を提供 |
-| Browser UI | [web/](web/) | WebSerial + esptool-js で実機を直接叩く SPA。ホスト経由で配信 |
-| CLI クライアント | [flash-current-build.sh](flash-current-build.sh) / [monitor-stream.sh](monitor-stream.sh) | curl で `/flash` `/monitor` を呼ぶラッパ。`idf.py flash` / `idf.py monitor` 代わり |
+| Host server | [server/](server/) | One Bun file. Serves `/flash`, `/reset`, `/monitor`, `/ws`, and `/app/*` |
+| Browser UI | [web/](web/) | An SPA that talks to the board directly with WebSerial and esptool-js. The host serves it |
+| CLI clients | [flash-current-build.sh](flash-current-build.sh) / [monitor-stream.sh](monitor-stream.sh) | curl wrappers for `/flash` and `/monitor`. Stand-ins for `idf.py flash` and `idf.py monitor` |
 
-仕様 (WebSocket フレーム形式) は [PROTOCOL.md](PROTOCOL.md) が正本。
-
----
-
-## 必要なもの
-
-- ホスト側: **Bun 1.0+**、`curl`、`jq`
-- ブラウザ側: **WebSerial 対応ブラウザ** (Chrome / Edge / Chromium 系)
-  + USB-CDC で ESP32 が見える OS
-- WebSerial は secure context 必須。`http://localhost` は例外で動くが、
-  VPN 越しでリモートからアクセスする本番運用では HTTPS で配信すること
-  (自己署名でも可)。
+The WebSocket frame format is specified in [PROTOCOL.md](PROTOCOL.md).
 
 ---
 
-## 初回セットアップ
+## What you need
 
-ホスト側で 1 度だけ:
+- On the host: **Bun 1.0+**, `curl`, and `jq`
+- In the browser: a **browser with WebSerial** (Chrome, Edge, or another Chromium browser) and an OS that can see the ESP32 as USB-CDC
+- WebSerial requires a secure context. `http://localhost` is allowed. For real use, reaching the host from across the VPN, serve it over HTTPS (a self-signed certificate is fine).
+
+---
+
+## First-time setup
+
+Once, on the host:
 
 ```sh
-# Web UI のバンドル (esptool-js を IIFE に固める。コミット対象外)
+# Bundle the web UI (esptool-js as an IIFE. Not committed)
 cd tools/remote-flasher/web
 bun install
-bun run build      # → esptool-bundle.js が出来る
+bun run build      # writes esptool-bundle.js
 
-# サーバ依存
+# Server dependencies
 cd ../server
 bun install
 ```
 
 ---
 
-## 使い方 — 通常フロー
+## Usage — the usual flow
 
-### 1. ホストでサーバを起動
+### 1. Start the server on the host
 
 ```sh
 cd tools/remote-flasher/server
-bun server.ts                      # PORT=8765 がデフォルト
-# 別ポート / 別 bind:
+bun server.ts                      # PORT=8765 by default
+# another port or bind address:
 PORT=9000 HOST=0.0.0.0 bun server.ts
 ```
 
-起動すると `http://<host>:8765/` でステータス HTML、`http://<host>:8765/app/`
-で Web UI、`ws://<host>:8765/ws` で WebSocket が立つ。
+When it is up, `http://<host>:8765/` is a status page, `http://<host>:8765/app/` is the web UI, and `ws://<host>:8765/ws` is the WebSocket.
 
-### 2. ESP32 を繋いだマシンのブラウザで Web UI を開く
+### 2. Open the web UI in a browser on the machine that has the ESP32 plugged in
 
 ```
 http://<host>:8765/app/
 ```
 
-(リモートから繋ぐ場合は HTTPS 越し。VPN 内なら `http://localhost:8765/app/`
-でも可)
+(Use HTTPS when connecting remotely. Inside the VPN, `http://localhost:8765/app/` is fine.)
 
-UI の手順:
-1. **[シリアル ポート選択]** — USB-CDC デバイスを選ぶ。自動で
-   `ESPLoader.main()` が走り、チップ種別が判別される。
-2. **[接続]** — WebSocket でホスト サーバに `hello` を送る。
-3. Monitor を使う場合は **[モニタ開始]** を押しておく。
-   ([web/README.md](web/README.md) 参照)
+In the UI:
+1. **Choose serial port.** Pick the USB-CDC device. `ESPLoader.main()` runs and identifies the chip.
+2. **Connect.** The page sends `hello` to the host server over the WebSocket.
+3. If you want the monitor, press **Start monitor** first. See [web/README.md](web/README.md).
 
-ここまで来たら、ブラウザ タブは開いたまま放置でよい。以降の操作はリモート
-側から CLI で叩く。
+Leave that browser tab open. Everything after this is done from the remote side with the CLI.
 
-### 3. リモートから flash
+### 3. Flash from the remote machine
 
-ビルドが終わったら、リモートの shell から:
+After the build, from a remote shell:
 
 ```sh
-# build-cores3/ の bootloader/partition-table/ota_data/app をまとめて POST
+# POST bootloader, partition table, ota_data, and the app from build-cores3/
 tools/remote-flasher/flash-current-build.sh \
     --url http://<host>:8765 \
     --build-dir build-cores3
 ```
 
-- `--build-dir` 省略時は `build-cores3/`。AtomS3R は `--build-dir build-atoms3r`。
-- `flasher_args.json` をパースしてセクション / オフセット / バイナリを
-  自動収集するので、`make build` (`idf.py build`) の結果が変わっても追従する。
-- `--erase` で全消去から、`--baud 921600` で速度変更。
-- 環境変数 `REMOTE_FLASHER_URL` / `REMOTE_FLASHER_BAUD` でも指定可。
+- If you omit `--build-dir` it uses `build-cores3/`. For AtomS3R, pass `--build-dir build-atoms3r`.
+- It parses `flasher_args.json` and collects sections, offsets, and binaries, so it follows whatever `make build` (`idf.py build`) produced.
+- `--erase` erases the whole flash first. `--baud 921600` changes the speed.
+- `REMOTE_FLASHER_URL` and `REMOTE_FLASHER_BAUD` set the same things.
 
-進捗は SSE で stderr に流れる。終了コード:
+Progress is an SSE stream on stderr. Exit codes:
 
-| 値 | 意味 |
+| Value | Meaning |
 |---|---|
-| 0 | flash 成功 |
-| 1 | usage / ローカル エラー (`jq` 無い、ファイル無い、等) |
-| 2 | サーバから 2xx 以外、もしくは `done` が来なかった |
-| 3 | サーバ経由で `done {success:false}` が返った (ブラウザ/esptool 失敗) |
+| 0 | Flash succeeded |
+| 1 | Usage or a local error (no `jq`, missing file, and so on) |
+| 2 | The server returned something other than 2xx, or `done` never arrived |
+| 3 | The server relayed `done` with `{success:false}` (the browser or esptool failed) |
 
-### 4. リモートから serial monitor
+### 4. Serial monitor from the remote machine
 
-`idf.py monitor` 相当:
+The equivalent of `idf.py monitor`:
 
 ```sh
 tools/remote-flasher/monitor-stream.sh --url http://<host>:8765
 ```
 
-- ブラウザ UI 側で **[モニタ開始]** が押されていないと無音 (`: monitor
-  stream open` のコメントだけ出て止まる)。
-- 直近 200 行はリング バッファからリプレイされる。複数の購読者を fan-out
-  するので、同時に何本 tail しても OK。
-- `-t` でホスト ローカル時刻を行頭に付与。
-- Ctrl+C で抜ける。
+- If **Start monitor** was not pressed in the browser UI, the stream is silent (you only see the `: monitor stream open` comment, then it sits there).
+- The last 200 lines are replayed from a ring buffer. Subscribers are fanned out, so several tails at once are fine.
+- `-t` prefixes each line with the host's local time.
+- Ctrl+C exits.
 
-### 5. リセットだけ
+### 5. Reset only
 
 ```sh
 curl -X POST http://<host>:8765/reset
 ```
 
-UI の **[リセット]** ボタンと同じ。DTR/RTS を叩いて再起動するだけ。
+Same as the **Reset** button in the UI. It toggles DTR/RTS and reboots. Nothing else.
 
 ---
 
-## トラブルシューティング
+## Troubleshooting
 
-| 症状 | 原因 / 対処 |
+| What you see | Cause / what to do |
 |---|---|
-| `flash-current-build.sh` が `HTTP 503` で落ちる | ブラウザ タブが繋がっていない (`/ws` のクライアント無し)。タブを開いて [接続] |
-| `HTTP 409` | 既に他の flash が走っている。サーバ側のログで進捗確認 |
-| `done` が来ずに 2 で終わる | 5 分タイムアウト or WS 切断。タブの DevTools コンソールで esptool ログを見る |
-| `monitor-stream.sh` が無音のまま | ブラウザの [モニタ開始] が押されていないか、WebSerial がそもそも掴めていない |
-| 起動直後の文字化け | ブラウザが flash 用に 460800 で開いたまま。UI の [リセット] で 115200 に戻る |
+| `flash-current-build.sh` exits with `HTTP 503` | No browser tab is connected (no `/ws` client). Open the tab and press Connect |
+| `HTTP 409` | Another flash is already running. Watch progress in the server log |
+| The script exits 2 because `done` never arrives | The 5 minute timeout, or the WebSocket dropped. Look at the esptool log in the tab's DevTools console |
+| `monitor-stream.sh` stays silent | Start monitor was not pressed, or WebSerial never got the port |
+| Garbage characters right after boot | The browser left the port at the flash baud, 460800. Reset in the UI returns it to 115200 |
 
-詳細は各サブディレクトリの README:
+More detail is in each subdirectory:
 
-- ホスト サーバの環境変数・curl 直叩き例 → [server/README.md](server/README.md)
-- ブラウザ側の操作・ビルド・ブラウザ要件 → [web/README.md](web/README.md)
-- WebSocket フレームの厳密仕様 (実装者向け) → [PROTOCOL.md](PROTOCOL.md)
+- Host server environment variables and raw curl examples: [server/README.md](server/README.md)
+- Browser steps, the build, and browser requirements: [web/README.md](web/README.md)
+- Exact WebSocket frames, for implementers: [PROTOCOL.md](PROTOCOL.md)
 
 ---
 
-## 制約 / 既知
+## Limits / known
 
-- ブラウザ クライアントは同時 1 つだけ。後勝ち (`superseded` を送って前を切る)。
-- flash は排他 1 並列。
-- WebSerial が secure context (HTTPS or localhost) 必須。
-- ESP 側のチップ判別は esptool-js に任せている。CoreS3 (ESP32-S3) と
-  AtomS3R (ESP32-S3) は同じパスで動く前提。
+- One browser client at a time. The later connection wins (the server sends `superseded` and drops the earlier one).
+- One flash at a time.
+- WebSerial needs a secure context (HTTPS or localhost).
+- Chip detection is left to esptool-js. CoreS3 (ESP32-S3) and AtomS3R (ESP32-S3) are assumed to take the same path.

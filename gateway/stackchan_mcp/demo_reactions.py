@@ -22,15 +22,15 @@ logger = logging.getLogger(__name__)
 VISUAL_TOOL_TIMEOUT_S = 0.08
 
 FACE_LINES = (
-    "嗨，又见面啦。",
-    "你好呀。",
+    "Hey, good to see you.",
+    "Hi there.",
 )
 TOUCH_LINES = (
-    "嘿，我在呢。",
-    "被你发现啦。",
-    "有什么事吗？",
+    "Hey, I'm here.",
+    "You found me.",
+    "What's up?",
 )
-INTRO_LINE = "我是 Groki，你写代码的时候我就在旁边。"
+INTRO_LINE = "I'm Groki. I sit beside you while you write code."
 
 
 def _env_bool(name: str, default: bool) -> bool:

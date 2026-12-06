@@ -50,7 +50,7 @@ class ProxyServer:
             {
                 "STACKCHAN_GBOT_BIN": str(wrapper),
                 "STACKCHAN_GBOT_HTTP_PORT": str(self.port),
-                "STACKCHAN_ASK_BOT": "助手",
+                "STACKCHAN_ASK_BOT": "assistant",
                 "STACKCHAN_GBOT_POLL_S": "0.05",
                 "STACKCHAN_GBOT_STABLE_S": "0.05",
                 "STACKCHAN_GBOT_FIRST_TIMEOUT": "5",
@@ -226,8 +226,8 @@ class ConcurrentSameBotSend(unittest.TestCase):
                 self.assertEqual(code_b, 200)
                 self.assertEqual(payload_a.get("ok"), True)
                 self.assertEqual(payload_b.get("ok"), True)
-                self.assertEqual(payload_a.get("reply"), "reply-alpha。")
-                self.assertEqual(payload_b.get("reply"), "reply-beta。")
+                self.assertEqual(payload_a.get("reply"), "reply-alpha!")
+                self.assertEqual(payload_b.get("reply"), "reply-beta!")
             finally:
                 server.close()
 
@@ -250,7 +250,7 @@ class ConcurrentSameBotSend(unittest.TestCase):
                 code_b, payload_b = server.request("POST", "/send", body=b'{"text":"beta"}')
                 self.assertEqual(code_b, 200)
                 self.assertEqual(payload_b.get("ok"), True)
-                self.assertEqual(payload_b.get("reply"), "reply-beta。")
+                self.assertEqual(payload_b.get("reply"), "reply-beta!")
             finally:
                 server.close()
 
@@ -289,7 +289,7 @@ class ConcurrentSameBotSend(unittest.TestCase):
                 )
                 self.assertEqual(code_b, 200)
                 self.assertEqual(payload_b.get("ok"), True)
-                self.assertEqual(payload_b.get("reply"), "reply-beta。")
+                self.assertEqual(payload_b.get("reply"), "reply-beta!")
             finally:
                 server.close()
 
@@ -320,7 +320,7 @@ class HealthAndSendHappyPath(unittest.TestCase):
                 )
                 self.assertEqual(code, 200)
                 self.assertEqual(payload.get("ok"), True)
-                self.assertEqual(payload.get("reply"), "reply-ping。")
+                self.assertEqual(payload.get("reply"), "reply-ping!")
             finally:
                 server.close()
 
@@ -333,7 +333,7 @@ class StreamFollowsLaterMessages(unittest.TestCase):
             server = ProxyServer(
                 Path(tmp),
                 extra_env={
-                    "FAKE_GBOT_EXTRA_REPLY": "查到了。结论是明天下雨。",
+                    "FAKE_GBOT_EXTRA_REPLY": "Found it! It will rain tomorrow.",
                     "STACKCHAN_GBOT_FOLLOW_IDLE_S": "0.8",
                     "STACKCHAN_GBOT_FOLLOW_BUSY_IDLE_S": "0.8",
                 },
@@ -343,10 +343,10 @@ class StreamFollowsLaterMessages(unittest.TestCase):
                 events = server.stream(b'{"text":"weather"}')
                 kinds = [event.get("event") for event in events]
                 self.assertEqual(kinds[0], "first")
-                self.assertEqual(events[0].get("reply"), "reply-weather。")
+                self.assertEqual(events[0].get("reply"), "reply-weather!")
                 more = "".join(e.get("reply", "") for e in events if e.get("event") == "more")
-                self.assertIn("查到了。", more)
-                self.assertIn("结论是明天下雨。", more)
+                self.assertIn("Found it!", more)
+                self.assertIn("It will rain tomorrow.", more)
                 self.assertEqual(kinds[-1], "done")
             finally:
                 server.close()
@@ -362,7 +362,7 @@ class GatewayClientEndToEnd(unittest.TestCase):
             server = ProxyServer(
                 Path(tmp),
                 extra_env={
-                    "FAKE_GBOT_EXTRA_REPLY": "办好了。网页已经打开。",
+                    "FAKE_GBOT_EXTRA_REPLY": "Done! The page is open.",
                     "STACKCHAN_GBOT_FOLLOW_IDLE_S": "0.8",
                     "STACKCHAN_GBOT_FOLLOW_BUSY_IDLE_S": "0.8",
                 },
@@ -373,7 +373,7 @@ class GatewayClientEndToEnd(unittest.TestCase):
                 os.environ["STACKCHAN_GBOT_URL"] = f"http://127.0.0.1:{server.port}"
                 try:
                     events = list(
-                        gbot_brain.iter_gbot_replies("open", bot="助手", bot_id="", timeout_s=10)
+                        gbot_brain.iter_gbot_replies("open", bot="assistant", bot_id="", timeout_s=10)
                     )
                 finally:
                     if old is None:
@@ -381,8 +381,8 @@ class GatewayClientEndToEnd(unittest.TestCase):
                     else:
                         os.environ["STACKCHAN_GBOT_URL"] = old
                 replies = [event["reply"] for event in events]
-                self.assertEqual(replies[0], "reply-open。")
-                self.assertIn("办好了。网页已经打开。", "".join(replies[1:]))
+                self.assertEqual(replies[0], "reply-open!")
+                self.assertIn("Done! The page is open.", "".join(replies[1:]))
                 self.assertEqual(events[0]["event"], "first")
             finally:
                 server.close()
@@ -394,7 +394,7 @@ class GatewayClientEndToEnd(unittest.TestCase):
         os.environ["STACKCHAN_GBOT_URL"] = f"http://127.0.0.1:{_free_port()}"
         try:
             with self.assertRaises(gbot_brain.GbotBrainError):
-                list(gbot_brain.iter_gbot_replies("ping", bot="助手", timeout_s=2))
+                list(gbot_brain.iter_gbot_replies("ping", bot="assistant", timeout_s=2))
         finally:
             if old is None:
                 os.environ.pop("STACKCHAN_GBOT_URL", None)

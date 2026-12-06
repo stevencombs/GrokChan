@@ -31,15 +31,28 @@ namespace {
 
 constexpr const char* kTag = "wifi-sta";
 
+std::atomic<bool> g_clock_synced{false};
+
+void log_eastern_now(const char* why) {
+    apply_eastern_tz();
+    time_t now = 0;
+    ::time(&now);
+    struct tm tm_now {};
+    localtime_r(&now, &tm_now);
+    ESP_LOGI(kTag, "%s Eastern %04d-%02d-%02d %02d:%02d:%02d (synced=%d)", why, tm_now.tm_year + 1900,
+             tm_now.tm_mon + 1, tm_now.tm_mday, tm_now.tm_hour, tm_now.tm_min, tm_now.tm_sec,
+             g_clock_synced.load(std::memory_order_relaxed) ? 1 : 0);
+}
+
 // Bounded copy into a fixed field that always NUL-terminates. Used for the
 // esp_wifi AP config's ssid/password byte arrays. strncpy(dst, src, sizeof-1)
 // and snprintf both trip GCC 14's -Werror=stringop-truncation /
 // format-truncation under IDF 5.5; an explicit memcpy of a clamped length
 // followed by a NUL is accepted on both IDF 5.4 (GCC 13) and 5.5 (GCC 14).
-void copy_field(std::uint8_t* dst, std::size_t cap, const char* src)
-{
+void copy_field(std::uint8_t* dst, std::size_t cap, const char* src) {
     std::size_t n = std::strlen(src);
-    if (n > cap - 1) n = cap - 1;
+    if (n > cap - 1)
+        n = cap - 1;
     std::memcpy(dst, src, n);
     dst[n] = 0;
 }
@@ -49,8 +62,8 @@ std::atomic<bool> g_ap_active{false};
 // Cached AP credentials so wifi_ap_info() can serve the on-device QR screen
 // without re-querying the driver. Derived from ESP_MAC_WIFI_STA.
 char g_ap_ssid[33] = {0};
-char g_ap_pw[33]   = {0};
-char g_ap_ip[16]   = "192.168.4.1";
+char g_ap_pw[33] = {0};
+char g_ap_ip[16] = "192.168.4.1";
 esp_netif_t* g_ap_netif = nullptr;
 // Snapshot of the config used at boot — held so the HTTP settings service
 // can be brought up on the *first* IP_EVENT_STA_GOT_IP with the same view
@@ -72,13 +85,11 @@ constexpr std::uint64_t kApModeStaRetryUs = 30 * 1000 * 1000;
 esp_timer_handle_t g_sta_retry_timer = nullptr;
 std::atomic<int> g_ap_client_count{0};
 
-void sta_retry_timer_cb(void*)
-{
+void sta_retry_timer_cb(void*) {
     esp_wifi_connect();
 }
 
-void event_handler(void* /*arg*/, esp_event_base_t base, int32_t id, void* data)
-{
+void event_handler(void* /*arg*/, esp_event_base_t base, int32_t id, void* data) {
     if (base == WIFI_EVENT) {
         if (id == WIFI_EVENT_STA_START) {
             esp_wifi_connect();
@@ -86,8 +97,7 @@ void event_handler(void* /*arg*/, esp_event_base_t base, int32_t id, void* data)
             g_connected.store(false, std::memory_order_release);
             config::notify_wifi_connected(false);
             wifi_config::notify_wifi_connected(false);
-            if (g_ap_active.load(std::memory_order_acquire) &&
-                g_sta_retry_timer != nullptr) {
+            if (g_ap_active.load(std::memory_order_acquire) && g_sta_retry_timer != nullptr) {
                 esp_timer_stop(g_sta_retry_timer);
                 if (g_ap_client_count.load(std::memory_order_acquire) > 0) {
                     ESP_LOGW(kTag, "disconnected — AP client associated, STA retry paused");
@@ -104,13 +114,13 @@ void event_handler(void* /*arg*/, esp_event_base_t base, int32_t id, void* data)
             // A provisioning client joined — give it quiet air: no STA
             // scans until every client leaves.
             g_ap_client_count.fetch_add(1, std::memory_order_acq_rel);
-            if (g_sta_retry_timer != nullptr) esp_timer_stop(g_sta_retry_timer);
+            if (g_sta_retry_timer != nullptr)
+                esp_timer_stop(g_sta_retry_timer);
         } else if (id == WIFI_EVENT_AP_STADISCONNECTED) {
             const int left = g_ap_client_count.fetch_sub(1, std::memory_order_acq_rel) - 1;
             if (left <= 0) {
                 g_ap_client_count.store(0, std::memory_order_release);
-                if (g_ap_active.load(std::memory_order_acquire) &&
-                    !g_connected.load(std::memory_order_acquire) &&
+                if (g_ap_active.load(std::memory_order_acquire) && !g_connected.load(std::memory_order_acquire) &&
                     g_sta_retry_timer != nullptr) {
                     esp_timer_stop(g_sta_retry_timer);
                     esp_timer_start_once(g_sta_retry_timer, kApModeStaRetryUs);
@@ -128,49 +138,46 @@ void event_handler(void* /*arg*/, esp_event_base_t base, int32_t id, void* data)
         if (g_boot_cfg != nullptr) {
             if (auto r = wifi_config::start(*g_boot_cfg); !r) {
                 if (r.error() != wifi_config::Error::AlreadyStarted) {
-                    ESP_LOGW(kTag, "wifi_config::start failed: %d",
-                             static_cast<int>(r.error()));
+                    ESP_LOGW(kTag, "wifi_config::start failed: %d", static_cast<int>(r.error()));
                 }
             }
         }
         wifi_config::notify_wifi_connected(true);
 
-        // SNTP — start once on the first connection. esp_netif_sntp_init
-        // sets up the lwIP SNTP client in background; it will write the
-        // system time as soon as a response comes back. We also push the
-        // synced time into M5.Rtc once it's valid so the watch keeps
-        // sensible time across short power loss (RX8130CE is battery-
-        // backed via the M5PM1 PMIC). JST is hardcoded — no UI to pick
-        // a TZ on a wearable, and the dev unit lives in JP.
+        // SNTP — start once on the first connection. The zone is US Eastern
+        // with DST. There is no timezone field in NVS or the web settings.
         static bool sntp_started = false;
         if (!sntp_started) {
             sntp_started = true;
-            setenv("TZ", "JST-9", 1);
-            tzset();
+            apply_eastern_tz();
             esp_sntp_config_t cfg = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
             cfg.start = true;
+            cfg.sync_cb = [](struct timeval*) {
+                apply_eastern_tz();
+                g_clock_synced.store(true, std::memory_order_release);
+                log_eastern_now("SNTP callback");
+            };
             esp_netif_sntp_init(&cfg);
-            // Mirror system time into M5.Rtc once SNTP has converged.
-            // Block briefly here to give the first sync a chance; if it
-            // hasn't arrived in 5 s we move on and the next reconnect
-            // will retry. ESP_OK = synced, ERR_TIMEOUT = not yet.
+            // Block briefly so the first session can include a real time.
+            // ESP_OK = synced. A timeout keeps retrying in the background
+            // and the callback above marks the clock when it lands.
             if (esp_netif_sntp_sync_wait(pdMS_TO_TICKS(5000)) == ESP_OK) {
+                apply_eastern_tz();
+                g_clock_synced.store(true, std::memory_order_release);
                 time_t now = 0;
                 ::time(&now);
-                struct tm tm_now{};
+                struct tm tm_now {};
                 localtime_r(&now, &tm_now);
                 m5::rtc_datetime_t dt{};
-                dt.date.year    = tm_now.tm_year + 1900;
-                dt.date.month   = tm_now.tm_mon + 1;
-                dt.date.date    = tm_now.tm_mday;
+                dt.date.year = tm_now.tm_year + 1900;
+                dt.date.month = tm_now.tm_mon + 1;
+                dt.date.date = tm_now.tm_mday;
                 dt.date.weekDay = tm_now.tm_wday;
-                dt.time.hours   = tm_now.tm_hour;
+                dt.time.hours = tm_now.tm_hour;
                 dt.time.minutes = tm_now.tm_min;
                 dt.time.seconds = tm_now.tm_sec;
                 M5.Rtc.setDateTime(dt);
-                ESP_LOGI(kTag, "SNTP synced → RTC set %04d-%02d-%02d %02d:%02d:%02d JST",
-                         dt.date.year, dt.date.month, dt.date.date,
-                         dt.time.hours, dt.time.minutes, dt.time.seconds);
+                log_eastern_now("SNTP synced, RTC set");
             } else {
                 ESP_LOGW(kTag, "SNTP sync timeout (will keep trying in background)");
             }
@@ -180,8 +187,73 @@ void event_handler(void* /*arg*/, esp_event_base_t base, int32_t id, void* data)
 
 } // namespace
 
-void wifi_start(const config::DeviceConfig& cfg)
-{
+void apply_eastern_tz() noexcept {
+    setenv("TZ", kEasternTz, 1);
+    tzset();
+}
+
+bool eastern_clock_synced() noexcept {
+    return g_clock_synced.load(std::memory_order_acquire);
+}
+
+std::string eastern_clock_sentence() {
+    apply_eastern_tz();
+    if (!eastern_clock_synced()) {
+        return "The device clock is not synced yet. Do not guess the day of the week or the time. "
+               "The clock is US Eastern (EST/EDT) once it syncs.";
+    }
+    time_t now = 0;
+    ::time(&now);
+    struct tm tm_now {};
+    localtime_r(&now, &tm_now);
+    static constexpr const char* kDays[] = {"Sunday",   "Monday", "Tuesday", "Wednesday",
+                                            "Thursday", "Friday", "Saturday"};
+    static constexpr const char* kMonths[] = {"January", "February", "March",     "April",   "May",      "June",
+                                              "July",    "August",   "September", "October", "November", "December"};
+    int hour = tm_now.tm_hour % 12;
+    if (hour == 0) {
+        hour = 12;
+    }
+    const char* ampm = tm_now.tm_hour < 12 ? "AM" : "PM";
+    const char* day = (tm_now.tm_wday >= 0 && tm_now.tm_wday < 7) ? kDays[tm_now.tm_wday] : "Unknown";
+    const char* month = (tm_now.tm_mon >= 0 && tm_now.tm_mon < 12) ? kMonths[tm_now.tm_mon] : "Unknown";
+    char buf[180];
+    std::snprintf(buf, sizeof(buf),
+                  "The current local time is %s, %s %d, %d, %d:%02d %s US Eastern (EST/EDT). "
+                  "Use this when asked for the day or the time. Do not guess a different day.",
+                  day, month, tm_now.tm_mday, tm_now.tm_year + 1900, hour, tm_now.tm_min, ampm);
+    return buf;
+}
+
+std::string eastern_clock_key() {
+    if (!eastern_clock_synced()) {
+        return "unsynced";
+    }
+    apply_eastern_tz();
+    time_t now = 0;
+    ::time(&now);
+    struct tm tm_now {};
+    localtime_r(&now, &tm_now);
+    const int year = tm_now.tm_year + 1900;
+    const int month = tm_now.tm_mon + 1;
+    const int day = tm_now.tm_mday;
+    char buf[11];
+    buf[0] = static_cast<char>('0' + (year / 1000) % 10);
+    buf[1] = static_cast<char>('0' + (year / 100) % 10);
+    buf[2] = static_cast<char>('0' + (year / 10) % 10);
+    buf[3] = static_cast<char>('0' + year % 10);
+    buf[4] = '-';
+    buf[5] = static_cast<char>('0' + (month / 10) % 10);
+    buf[6] = static_cast<char>('0' + month % 10);
+    buf[7] = '-';
+    buf[8] = static_cast<char>('0' + (day / 10) % 10);
+    buf[9] = static_cast<char>('0' + day % 10);
+    buf[10] = '\0';
+    return buf;
+}
+
+void wifi_start(const config::DeviceConfig& cfg) {
+    apply_eastern_tz();
     // Internal RAM left for the Wi-Fi driver. esp_wifi_init needs a 6.5 KiB contiguous internal block for its task
     // stack plus its RX/TX buffers; when these numbers are low the boot aborts in esp_wifi_init below. Keep this
     // line: it is the reference point for comparing boot logs from different builds and devices.
@@ -204,10 +276,8 @@ void wifi_start(const config::DeviceConfig& cfg)
     wifi_init_config_t wifi_cfg = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&wifi_cfg));
 
-    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID,
-                                               &event_handler, nullptr));
-    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP,
-                                               &event_handler, nullptr));
+    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &event_handler, nullptr));
+    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &event_handler, nullptr));
 
     if (g_sta_retry_timer == nullptr) {
         const esp_timer_create_args_t args = {
@@ -226,10 +296,9 @@ void wifi_start(const config::DeviceConfig& cfg)
     }
 
     wifi_config_t sta_cfg{};
-    std::strncpy(reinterpret_cast<char*>(sta_cfg.sta.ssid),
-                 cfg.wifi_ssid.c_str(), sizeof(sta_cfg.sta.ssid) - 1);
-    std::strncpy(reinterpret_cast<char*>(sta_cfg.sta.password),
-                 cfg.wifi_password.c_str(), sizeof(sta_cfg.sta.password) - 1);
+    std::strncpy(reinterpret_cast<char*>(sta_cfg.sta.ssid), cfg.wifi_ssid.c_str(), sizeof(sta_cfg.sta.ssid) - 1);
+    std::strncpy(reinterpret_cast<char*>(sta_cfg.sta.password), cfg.wifi_password.c_str(),
+                 sizeof(sta_cfg.sta.password) - 1);
 
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &sta_cfg));
@@ -243,8 +312,7 @@ void wifi_start(const config::DeviceConfig& cfg)
     ESP_LOGI(kTag, "connecting to SSID: %s (power-save off)", cfg.wifi_ssid.c_str());
 }
 
-bool wifi_is_connected()
-{
+bool wifi_is_connected() {
     return g_connected.load(std::memory_order_acquire);
 }
 
@@ -266,15 +334,13 @@ bool wifi_is_connected()
 
 namespace {
 
-void derive_ap_credentials()
-{
-    if (g_ap_ssid[0] != 0) return; // already derived
+void derive_ap_credentials() {
+    if (g_ap_ssid[0] != 0)
+        return; // already derived
     std::uint8_t mac[6] = {0};
     esp_read_mac(mac, ESP_MAC_WIFI_STA);
-    std::snprintf(g_ap_ssid, sizeof(g_ap_ssid),
-                  "Stackchan-%02X%02X%02X", mac[3], mac[4], mac[5]);
-    std::snprintf(g_ap_pw, sizeof(g_ap_pw),
-                  "sc-%02x%02x%02x%02x", mac[2], mac[3], mac[4], mac[5]);
+    std::snprintf(g_ap_ssid, sizeof(g_ap_ssid), "Stackchan-%02X%02X%02X", mac[3], mac[4], mac[5]);
+    std::snprintf(g_ap_pw, sizeof(g_ap_pw), "sc-%02x%02x%02x%02x", mac[2], mac[3], mac[4], mac[5]);
 }
 
 } // namespace
@@ -283,8 +349,7 @@ void derive_ap_credentials()
 // (HTTP server start + handle polling) off the caller's task so a tap
 // handler in demo_loop returns quickly and the QR screen appears within
 // one render frame.
-void ap_post_start_worker(void*)
-{
+void ap_post_start_worker(void*) {
     if (g_boot_cfg != nullptr) {
         // wifi_config::start is idempotent — returns AlreadyStarted if the
         // server is already up from a previous STA_GOT_IP. The server
@@ -305,9 +370,9 @@ void ap_post_start_worker(void*)
     vTaskDelete(nullptr);
 }
 
-void wifi_enable_ap_mode()
-{
-    if (g_ap_active.load(std::memory_order_acquire)) return;
+void wifi_enable_ap_mode() {
+    if (g_ap_active.load(std::memory_order_acquire))
+        return;
 
     derive_ap_credentials();
     if (g_ap_netif == nullptr) {
@@ -325,23 +390,25 @@ void wifi_enable_ap_mode()
     // looks to the user like "tap did nothing" (the device just reboots).
     // set_mode(APSTA) can transiently fail while STA is mid-reconnect-storm
     // (wrong password → tight esp_wifi_connect() loop). Retry a few times
-    // before giving up so a single "AP モード" tap reliably brings the AP up.
+    // before giving up so a single "Start AP setup" tap reliably brings the AP up.
     // Same retry budget / task-blocking rationale as wifi_disable_ap_mode.
     {
         constexpr int kMaxRetries = 5;
         esp_err_t err = ESP_OK;
         for (int i = 0; i < kMaxRetries; ++i) {
             err = esp_wifi_set_mode(WIFI_MODE_APSTA);
-            if (err == ESP_OK) break;
-            ESP_LOGW(kTag, "set_mode(APSTA) failed (try %d/%d): %s",
-                     i + 1, kMaxRetries, esp_err_to_name(err));
-            if (i + 1 < kMaxRetries) vTaskDelay(pdMS_TO_TICKS(100));
+            if (err == ESP_OK)
+                break;
+            ESP_LOGW(kTag, "set_mode(APSTA) failed (try %d/%d): %s", i + 1, kMaxRetries, esp_err_to_name(err));
+            if (i + 1 < kMaxRetries)
+                vTaskDelay(pdMS_TO_TICKS(100));
         }
         if (err != ESP_OK) {
             // Nothing enabled yet: leave the driver as-is (STA) and bail so a
             // later tap can retry. g_ap_active stays false — consistent.
-            ESP_LOGE(kTag, "set_mode(APSTA) failed after %d tries: %s"
-                           " — AP not enabled",
+            ESP_LOGE(kTag,
+                     "set_mode(APSTA) failed after %d tries: %s"
+                     " — AP not enabled",
                      kMaxRetries, esp_err_to_name(err));
             return;
         }
@@ -351,13 +418,12 @@ void wifi_enable_ap_mode()
     copy_field(ap_cfg.ap.ssid, sizeof(ap_cfg.ap.ssid), g_ap_ssid);
     ap_cfg.ap.ssid_len = std::strlen(g_ap_ssid);
     copy_field(ap_cfg.ap.password, sizeof(ap_cfg.ap.password), g_ap_pw);
-    ap_cfg.ap.channel        = 6;
-    ap_cfg.ap.authmode       = WIFI_AUTH_WPA2_PSK;
+    ap_cfg.ap.channel = 6;
+    ap_cfg.ap.authmode = WIFI_AUTH_WPA2_PSK;
     ap_cfg.ap.max_connection = 4;
     ap_cfg.ap.pmf_cfg.required = false;
     if (esp_err_t err = esp_wifi_set_config(WIFI_IF_AP, &ap_cfg); err != ESP_OK) {
-        ESP_LOGE(kTag, "set_config(AP) failed: %s — reverting to STA",
-                 esp_err_to_name(err));
+        ESP_LOGE(kTag, "set_config(AP) failed: %s — reverting to STA", esp_err_to_name(err));
         (void)esp_wifi_set_mode(WIFI_MODE_STA);
         return;
     }
@@ -379,25 +445,23 @@ void wifi_enable_ap_mode()
     }
 
     g_ap_active.store(true, std::memory_order_release);
-    ESP_LOGI(kTag, "AP up: SSID=\"%s\" PW=\"%s\" IP=%s",
-             g_ap_ssid, g_ap_pw, g_ap_ip);
+    ESP_LOGI(kTag, "AP up: SSID=\"%s\" PW=\"%s\" IP=%s", g_ap_ssid, g_ap_pw, g_ap_ip);
 
     // Hand off the rest (HTTP server / mDNS / captive portal) to a worker
     // task. demo_loop returns immediately so the next render-task tick
     // sees ap_active() = true and ap_screen paints. Stack 3 KiB internal
     // RAM — flash-safe (no OTA / NVS writes happen here).
-    xTaskCreate(&ap_post_start_worker, "ap-post-start", 3 * 1024, nullptr,
-                tskIDLE_PRIORITY + 2, nullptr);
+    xTaskCreate(&ap_post_start_worker, "ap-post-start", 3 * 1024, nullptr, tskIDLE_PRIORITY + 2, nullptr);
 }
 
-void wifi_disable_ap_mode()
-{
-    if (!g_ap_active.load(std::memory_order_acquire)) return;
+void wifi_disable_ap_mode() {
+    if (!g_ap_active.load(std::memory_order_acquire))
+        return;
 
     // Drop back to STA-only *first*, and only tear down the portal / clear the
     // provisioning + ap_active flags once that actually succeeds. Otherwise a
     // failed set_mode leaves the AP radio up while the UI reports it closed —
-    // the "画面は閉じたが AP は生きている" inconsistency. set_mode(STA) can
+    // the "screen closed but the AP is still up" inconsistency. set_mode(STA) can
     // transiently fail mid-reconnect-storm (the typical provisioning state:
     // wrong password → tight esp_wifi_connect() retry loop), so retry a few
     // times before giving up.
@@ -411,16 +475,18 @@ void wifi_disable_ap_mode()
     esp_err_t err = ESP_OK;
     for (int i = 0; i < kMaxRetries; ++i) {
         err = esp_wifi_set_mode(WIFI_MODE_STA);
-        if (err == ESP_OK) break;
-        ESP_LOGW(kTag, "set_mode(STA) on AP-disable failed (try %d/%d): %s",
-                 i + 1, kMaxRetries, esp_err_to_name(err));
-        if (i + 1 < kMaxRetries) vTaskDelay(pdMS_TO_TICKS(100));
+        if (err == ESP_OK)
+            break;
+        ESP_LOGW(kTag, "set_mode(STA) on AP-disable failed (try %d/%d): %s", i + 1, kMaxRetries, esp_err_to_name(err));
+        if (i + 1 < kMaxRetries)
+            vTaskDelay(pdMS_TO_TICKS(100));
     }
     if (err != ESP_OK) {
-        // Keep the AP fully alive so the next "終了" tap can retry. Nothing
+        // Keep the AP fully alive so the next "Stop AP mode" tap can retry. Nothing
         // has been torn down yet, so there's no state to restore.
-        ESP_LOGE(kTag, "set_mode(STA) on AP-disable failed after %d tries: %s"
-                       " — leaving AP up so it can be retried",
+        ESP_LOGE(kTag,
+                 "set_mode(STA) on AP-disable failed after %d tries: %s"
+                 " — leaving AP up so it can be retried",
                  kMaxRetries, esp_err_to_name(err));
         return;
     }
@@ -438,25 +504,28 @@ void wifi_disable_ap_mode()
     // Resume the full-rate STA reconnect immediately: cancel any throttled
     // retry and kick a connect now (harmless error return if an attempt is
     // already in flight or the STA is currently paused-while-client).
-    if (g_sta_retry_timer != nullptr) esp_timer_stop(g_sta_retry_timer);
-    if (!g_connected.load(std::memory_order_acquire)) esp_wifi_connect();
+    if (g_sta_retry_timer != nullptr)
+        esp_timer_stop(g_sta_retry_timer);
+    if (!g_connected.load(std::memory_order_acquire))
+        esp_wifi_connect();
     ESP_LOGI(kTag, "AP down");
 }
 
-bool wifi_ap_active()
-{
+bool wifi_ap_active() {
     return g_ap_active.load(std::memory_order_acquire);
 }
 
-bool wifi_ap_info(char* ssid, std::size_t ssid_cap,
-                  char* password, std::size_t pw_cap,
-                  char* ip, std::size_t ip_cap)
-{
-    if (!g_ap_active.load(std::memory_order_acquire)) return false;
-    if (ssid == nullptr || password == nullptr || ip == nullptr) return false;
-    if (ssid_cap <= std::strlen(g_ap_ssid)) return false;
-    if (pw_cap   <= std::strlen(g_ap_pw))   return false;
-    if (ip_cap   <= std::strlen(g_ap_ip))   return false;
+bool wifi_ap_info(char* ssid, std::size_t ssid_cap, char* password, std::size_t pw_cap, char* ip, std::size_t ip_cap) {
+    if (!g_ap_active.load(std::memory_order_acquire))
+        return false;
+    if (ssid == nullptr || password == nullptr || ip == nullptr)
+        return false;
+    if (ssid_cap <= std::strlen(g_ap_ssid))
+        return false;
+    if (pw_cap <= std::strlen(g_ap_pw))
+        return false;
+    if (ip_cap <= std::strlen(g_ap_ip))
+        return false;
     std::strcpy(ssid, g_ap_ssid);
     std::strcpy(password, g_ap_pw);
     std::strcpy(ip, g_ap_ip);

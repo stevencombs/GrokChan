@@ -1,4 +1,4 @@
-English · [中文](xiaozhi_led_control.zh-CN.md)
+English · [Chinese](xiaozhi_led_control.zh-CN.md)
 
 # XiaoZhi LED control message
 

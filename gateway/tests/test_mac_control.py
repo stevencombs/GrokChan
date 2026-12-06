@@ -414,16 +414,16 @@ def test_run_shortcut_requires_name():
 def test_run_shortcut_runs_by_name():
     runner = StubRunner(stdout="done")
     result = _dispatch(
-        MacController(run_cmd=runner), "run_shortcut", {"name": "晚安模式"}
+        MacController(run_cmd=runner), "run_shortcut", {"name": "Good night"}
     )
     assert result["ok"] is True
-    assert runner.calls == [("shortcuts", "run", "晚安模式")]
+    assert runner.calls == [("shortcuts", "run", "Good night")]
 
 
 def test_list_shortcuts_returns_names():
-    runner = StubRunner(stdout="甲\n乙\n\n丙")
+    runner = StubRunner(stdout="Alpha\nBeta\n\nGamma")
     result = _dispatch(MacController(run_cmd=runner), "list_shortcuts", {})
-    assert result == {"ok": True, "shortcuts": ["甲", "乙", "丙"]}
+    assert result == {"ok": True, "shortcuts": ["Alpha", "Beta", "Gamma"]}
 
 
 def test_failed_command_surfaces_stderr():
@@ -443,7 +443,7 @@ def test_run_mac_task_requires_task():
 
 def test_run_mac_task_starts_and_announces_completion(monkeypatch):
     monkeypatch.delenv("STACKCHAN_CLAUDE_MODEL", raising=False)
-    runner = StubRunner(stdout="整理完成，移动了 3 个文件")
+    runner = StubRunner(stdout="Done, moved 3 files")
     announced: list[dict] = []
     started: list[bool] = []
 
@@ -460,7 +460,7 @@ def test_run_mac_task_starts_and_announces_completion(monkeypatch):
             on_task_start=on_start,
             claude_bin="claude-test",
         )
-        result = await controller.dispatch("run_mac_task", {"task": "整理桌面截图"})
+        result = await controller.dispatch("run_mac_task", {"task": "tidy desktop screenshots"})
         assert result["ok"] is True
         assert result["status"] == "started"
         # Let the background task run to completion.
@@ -471,14 +471,14 @@ def test_run_mac_task_starts_and_announces_completion(monkeypatch):
 
     result, status = asyncio.run(scenario())
     argv = runner.calls[0]
-    assert argv[:3] == ("claude-test", "-p", "整理桌面截图")
+    assert argv[:3] == ("claude-test", "-p", "tidy desktop screenshots")
     assert "--permission-mode" in argv
     # Voice favours speed: sonnet5 with low effort.
     assert "claude-sonnet-5" in argv
     assert "--effort" in argv and "low" in argv
     assert started == [True]
     assert announced and announced[0]["status"] == "done"
-    assert "整理完成" in announced[0]["result"]
+    assert "Done, moved" in announced[0]["result"]
     assert status["tasks"][0]["id"] == result["task_id"]
     assert status["tasks"][0]["status"] == "done"
 
@@ -494,7 +494,7 @@ def test_run_mac_task_missing_command_records_failure_and_announces():
 
     async def scenario():
         controller = MacController(run_cmd=missing_cmd, on_task_done=on_done)
-        result = await controller.dispatch("run_mac_task", {"task": "整理桌面"})
+        result = await controller.dispatch("run_mac_task", {"task": "tidy the desktop"})
         await asyncio.sleep(0)
         await asyncio.sleep(0)
         status = await controller.dispatch("check_mac_task", {})
@@ -519,7 +519,7 @@ def test_run_mac_task_uses_configured_claude_model(monkeypatch):
 
     async def scenario():
         controller = MacController(run_cmd=runner, claude_bin="claude-test")
-        await controller.dispatch("run_mac_task", {"task": "整理桌面截图"})
+        await controller.dispatch("run_mac_task", {"task": "tidy desktop screenshots"})
         await asyncio.sleep(0)
         await asyncio.sleep(0)
 
@@ -550,7 +550,7 @@ def test_run_mac_task_failure_is_reported():
 
     async def scenario():
         controller = MacController(run_cmd=runner, on_task_done=on_done)
-        await controller.dispatch("run_mac_task", {"task": "会失败的任务"})
+        await controller.dispatch("run_mac_task", {"task": "a task that fails"})
         await asyncio.sleep(0)
         await asyncio.sleep(0)
 
@@ -565,7 +565,7 @@ def test_cancel_non_cancelable_mac_task_is_rejected():
 
     async def scenario():
         controller = MacController(run_cmd=hanging_cmd)
-        result = await controller.dispatch("run_mac_task", {"task": "整理文件"})
+        result = await controller.dispatch("run_mac_task", {"task": "tidy files"})
         cancel = await controller.cancel_task(result["task_id"])
         for task in list(controller._bg_tasks):
             task.cancel()
@@ -663,7 +663,7 @@ def test_web_search_grok_falls_back_to_default_browser_without_chrome(monkeypatc
     monkeypatch.setattr("stackchan_mcp.mac_control._chrome_installed", lambda: False)
     runner = StubRunner()
     result = _dispatch(
-        MacController(run_cmd=runner), "web_search", {"query": "智能硬件"}
+        MacController(run_cmd=runner), "web_search", {"query": "smart hardware"}
     )
     assert result["ok"] is True
     argv = runner.calls[0]

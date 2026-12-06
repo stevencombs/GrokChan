@@ -27,6 +27,7 @@ using stackchan::conversation::kWakeHoldMs;
 using stackchan::conversation::pending_wake_fragment;
 using stackchan::conversation::wake_fragment_hold_open;
 using stackchan::conversation::wake_phrase;
+using stackchan::conversation::wake_phrase_only;
 
 void test_full_phrases() {
     CHECK(wake_phrase("retro bot"));
@@ -42,6 +43,19 @@ void test_full_phrases() {
     CHECK(!wake_phrase("hello"));
     CHECK(!wake_phrase("robot"));
     CHECK(!wake_phrase("hey robot"));
+}
+
+void test_wake_only() {
+    CHECK(wake_phrase_only("retro bot"));
+    CHECK(wake_phrase_only("hey retro bot"));
+    CHECK(wake_phrase_only("hey, retro bot!"));
+    CHECK(wake_phrase_only("RetroBot"));
+    CHECK(wake_phrase_only("hey retrobot"));
+    CHECK(!wake_phrase_only("retro bot what time is it"));
+    CHECK(!wake_phrase_only("hey retro bot please"));
+    CHECK(!wake_phrase_only("retro"));
+    CHECK(!wake_phrase_only("hello"));
+    CHECK(!wake_phrase_only(""));
 }
 
 void test_pending_fragments() {
@@ -81,6 +95,7 @@ void test_hold_window() {
 
 int main() {
     test_full_phrases();
+    test_wake_only();
     test_pending_fragments();
     test_split_transcripts();
     test_hold_window();

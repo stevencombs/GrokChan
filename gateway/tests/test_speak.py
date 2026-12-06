@@ -15,7 +15,7 @@ from stackchan_mcp.stdio_server import create_server
 @pytest.mark.asyncio
 async def test_speak_text_streams_tts_protocol(monkeypatch):
     async def fake_synthesize(text: str, *, emotion: str | None = None):
-        assert text == "验证通过"
+        assert text == "Check passed"
         assert emotion == "happy"
         return SynthesizedSpeech(opus_frames=[b"opus-1", b"opus-2"], provider="fake")
 
@@ -26,14 +26,14 @@ async def test_speak_text_streams_tts_protocol(monkeypatch):
 
     monkeypatch.setattr(audio_stream, "synthesize_speech", fake_synthesize)
 
-    result = await audio_stream.speak_text(send_to_device, "验证通过", emotion="happy")
+    result = await audio_stream.speak_text(send_to_device, "Check passed", emotion="happy")
 
     assert result.ok is True
     assert result.frames_sent == 2
     assert result.provider == "fake"
     assert json.loads(sent[0]) == {"type": "llm", "emotion": "happy"}
     assert json.loads(sent[1]) == {"type": "tts", "state": "start"}
-    assert json.loads(sent[2]) == {"type": "tts", "state": "sentence_start", "text": "验证通过"}
+    assert json.loads(sent[2]) == {"type": "tts", "state": "sentence_start", "text": "Check passed"}
     assert sent[3:5] == [b"opus-1", b"opus-2"]
     assert json.loads(sent[5]) == {"type": "tts", "state": "stop"}
 
@@ -41,7 +41,7 @@ async def test_speak_text_streams_tts_protocol(monkeypatch):
 @pytest.mark.asyncio
 async def test_speak_text_defaults_to_local_tts_even_when_cloud_is_connected(monkeypatch):
     async def fake_synthesize(text: str, *, emotion: str | None = None):
-        assert text == "你好，我是机器人"
+        assert text == "Hello, I am the robot"
         return SynthesizedSpeech(opus_frames=[b"local-opus"], provider="local_fake")
 
     class FakeCloudProxy:
@@ -59,7 +59,7 @@ async def test_speak_text_defaults_to_local_tts_even_when_cloud_is_connected(mon
 
     result = await audio_stream.speak_text(
         send_to_device,
-        "你好，我是机器人",
+        "Hello, I am the robot",
         emotion="happy",
         cloud_proxy=FakeCloudProxy(),
         session_id="local-session",
@@ -73,7 +73,7 @@ async def test_speak_text_defaults_to_local_tts_even_when_cloud_is_connected(mon
 @pytest.mark.asyncio
 async def test_speak_text_uses_xiaozhi_cloud_when_required_and_connected(monkeypatch):
     async def fake_prompt(text: str):
-        assert text == "你好，我是机器人"
+        assert text == "Hello, I am the robot"
         return SynthesizedSpeech(opus_frames=[b"prompt-opus"], provider="macos_say")
 
     class FakeCloudProxy:
@@ -103,7 +103,7 @@ async def test_speak_text_uses_xiaozhi_cloud_when_required_and_connected(monkeyp
 
     result = await audio_stream.speak_text(
         send_to_device,
-        "你好，我是机器人",
+        "Hello, I am the robot",
         emotion="happy",
         cloud_proxy=cloud,
         session_id="local-session",
@@ -113,7 +113,7 @@ async def test_speak_text_uses_xiaozhi_cloud_when_required_and_connected(monkeyp
     assert result.ok is True
     assert result.provider == "xiaozhi_cloud"
     assert result.frames_sent == 3
-    assert cloud.calls == [("你好，我是机器人", "local-session", [b"prompt-opus"], "happy")]
+    assert cloud.calls == [("Hello, I am the robot", "local-session", [b"prompt-opus"], "happy")]
     assert sent == []
 
 
@@ -171,11 +171,11 @@ async def test_stdio_speak_relays_to_gateway(monkeypatch):
     result = await server.request_handlers[CallToolRequest](
         CallToolRequest(
             method="tools/call",
-            params={"name": "speak", "arguments": {"text": "你好", "emotion": "happy"}},
+            params={"name": "speak", "arguments": {"text": "Hello", "emotion": "happy"}},
         )
     )
 
-    assert calls == [("你好", "happy")]
+    assert calls == [("Hello", "happy")]
     assert json.loads(result.root.content[0].text)["ok"] is True
 
 
@@ -196,7 +196,7 @@ async def test_stdio_speak_returns_engine_error(monkeypatch):
     server = create_server()
 
     result = await server.request_handlers[CallToolRequest](
-        CallToolRequest(method="tools/call", params={"name": "speak", "arguments": {"text": "你好"}})
+        CallToolRequest(method="tools/call", params={"name": "speak", "arguments": {"text": "Hello"}})
     )
 
     parsed = json.loads(result.root.content[0].text)
@@ -232,9 +232,9 @@ async def test_cloud_prompt_puts_chinese_text_into_the_english_template(monkeypa
     monkeypatch.delenv("XIAOZHI_CLOUD_TTS_PROMPT_TEMPLATE", raising=False)
     monkeypatch.setattr(audio_stream, "_synthesize_macos_say", fake_say)
 
-    await audio_stream.synthesize_cloud_prompt("今天天气很好")
+    await audio_stream.synthesize_cloud_prompt("The weather is nice")
 
-    assert prompts == ["Repeat after me: 今天天气很好. Say only: 今天天气很好."]
+    assert prompts == ["Repeat after me: The weather is nice. Say only: The weather is nice."]
 
 
 @pytest.mark.asyncio
@@ -245,9 +245,9 @@ async def test_cloud_prompt_template_can_be_overridden(monkeypatch):
         prompts.append(text)
         return SynthesizedSpeech(opus_frames=[b"opus"], provider="fake")
 
-    monkeypatch.setenv("XIAOZHI_CLOUD_TTS_PROMPT_TEMPLATE", "跟我说：{text}。只说这句：{text}")
+    monkeypatch.setenv("XIAOZHI_CLOUD_TTS_PROMPT_TEMPLATE", "Say this: {text}. Only this: {text}")
     monkeypatch.setattr(audio_stream, "_synthesize_macos_say", fake_say)
 
-    await audio_stream.synthesize_cloud_prompt("你好")
+    await audio_stream.synthesize_cloud_prompt("Hello")
 
-    assert prompts == ["跟我说：你好。只说这句：你好"]
+    assert prompts == ["Say this: Hello. Only this: Hello"]

@@ -1,5 +1,5 @@
-# M5Stack StopWatch (C152) — 1.75" AMOLED 円形 + ES8311 + MEMS MIC + M5PM1
-# PMIC + M5IOE1 IO expander + RX8130CE RTC + BMI270 IMU + 振動モータ.
+# M5Stack StopWatch (C152) — 1.75" round AMOLED + ES8311 + MEMS MIC + M5PM1
+# PMIC + M5IOE1 IO expander + RX8130CE RTC + BMI270 IMU + vibration motor.
 # Selected by `make build BOARD=stopwatch`.
 #
 # ESP32-S3R8 module: 16 MB external SPI flash + 8 MB in-package Octal PSRAM
@@ -26,14 +26,15 @@ CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 # stays off (the cores3 profile is the only one that flips it to y).
 CONFIG_STACKCHAN_CAMERA_ENABLED=n
 
-# 16 MB flash: 末尾に HMM 合成の voice パーティション (4 MB) を追加した
-# パーティション表を使う。先頭は共通表と一致 (既存データ引き継ぎ)。
-# 旧表の機体では voice パーティションが見えず HMM はフォールバック動作。
+# 16 MB flash: use the table that adds a 4 MB voice partition for HMM
+# synthesis at the end. The front matches the shared table (existing data
+# is kept). Units on the old table do not see the voice partition, and HMM
+# falls back.
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_16mb.csv"
 
-# HMM (hts_engine) 音声合成エンジン
+# HMM (hts_engine) speech-synthesis engine.
 CONFIG_JTTS_ENABLE_HMM=y
 
-# hts_engine の合成 (ラベル パース等のスタック ローカル) が main タスクの
-# 既定 8 KB を溢れさせるため増量。
+# hts_engine synthesis (label parsing and other stack locals) overflows the
+# main task's default 8 KB, so the stack is larger.
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384

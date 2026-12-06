@@ -55,10 +55,12 @@ FormantFrame nasal_frame(Consonant c) {
     f.a1 = 0.55f;
     f.a2 = 0.25f;
     f.a3 = 0.10f;
-    // 鼻音ゼロの目標周波数は調音位置で決まる (口腔側枝の長さに反比例):
-    // 両唇 /m/ は枝が長くゼロが低い、歯茎 /n/ は高い。V2 レンダラが
-    // nasal=1 でゼロをここへ動かし、口腔共鳴の抜けた「鼻にかかった」
-    // スペクトルを作る (ん = 口蓋垂鼻音はさらに高く phoneme.cpp で上書き)。
+    // The nasal-zero target depends on place of articulation (inversely with
+    // the length of the oral side branch): bilabial /m/ has a long branch and
+    // a low zero, alveolar /n/ a higher one. At nasal=1 the V2 renderer moves
+    // the zero here and the oral resonance drops out, which is the nasal
+    // colour. The moraic nasal (uvular) is higher still and is overridden in
+    // phoneme.cpp.
     if (c == Consonant::M) {
         f.f1 = 250; f.f2 = 1100; f.f3 = 2400;
         f.nasal_zero_hz = 1000.0f;

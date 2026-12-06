@@ -53,7 +53,7 @@ enum Page : int {
     kLtTimer = 6,
     kTabCount
 };
-const char* const kTabLabels[kTabCount] = {"信息", "设置1", "设置2", "操作", "范围", "对话", "LT"};
+const char* const kTabLabels[kTabCount] = {"Info", "Setup 1", "Setup 2", "Control", "Range", "Talk", "LT"};
 int num_tab_pages() { return (kTabCount + kTabsPerPage - 1) / kTabsPerPage; }
 
 const auto* const kFontTitle = &fonts::efontCN_16;
@@ -67,7 +67,7 @@ std::atomic<int> g_tab_page{0}; // which group of tabs is visible (paging)
 std::atomic<bool> g_dirty{true};
 int g_provider = 0; // 0 = OpenAI, 1 = Gemini, 2 = XiaoZhi (cached at init)
 
-// Staged settings (loaded from NVS on open; applied on 適用).
+// Staged settings (loaded from NVS on open; applied on Save and restart).
 // g_stage_conv mirrors the legacy openai_enabled flag for backwards
 // compat with the rest of the file's plumbing; operation_mode is the
 // real switch on the UI now.
@@ -89,7 +89,7 @@ std::atomic<std::uint8_t> g_stage_audio_output{
     static_cast<std::uint8_t>(stackchan::config::AudioOutput::Auto)};
 
 // Range-setting page: staged ServoLimits (loaded from NVS on tab open, mutated
-// by capture taps, saved + reboot on 保存). Plain (non-atomic): the device UI
+// by capture taps, saved + reboot on Save). Plain (non-atomic): the device UI
 // runs entirely on the render task, so reads/writes never race.
 ServoLimits g_stage_limits;
 
@@ -197,7 +197,7 @@ void row_rect(int i, int& rx, int& ry, int& rw, int& rh, int row_h = kRowH)
 }
 
 // Tighter row pitch for pages with 5+ rows.
-// 設定 page has 6 rows (op_mode / audio_output / RTP / battery / servo /
+// The settings page has 6 rows (op_mode / audio_output / RTP / battery / servo /
 // apply) so 6 * 30 = 180 still fits under 240 - kContentY = 194 with room
 // for the footer hint.
 constexpr int kSettingsRowH = 30;
@@ -349,15 +349,15 @@ void draw_info()
     // squeezing every pixel.
     const int dy = 18;
     draw_kv(y, "FW", app ? app->version : "?", fg); y += dy;
-    draw_kv(y, "SSID", g_ssid.empty() ? "(未设置)" : g_ssid.c_str(), fg); y += dy;
+    draw_kv(y, "SSID", g_ssid.empty() ? "(not set)" : g_ssid.c_str(), fg); y += dy;
     draw_kv(y, "mDNS", g_host.c_str(), fg); y += dy;
     draw_kv(y, "IP", ip.c_str(), wifi ? fg : off); y += dy;
-    draw_kv(y, "Wi-Fi", wifi ? "已连接" : "未连接", wifi ? ok : off); y += dy;
-    draw_kv(y, "BLE", ble ? "已连接" : "等待", ble ? ok : fg); y += dy;
-    draw_kv(y, "运行", uptime, fg); y += dy;
-    draw_kv(y, "可用RAM", heap, fg); y += dy;
-    draw_kv(y, "电池", battery, bat_color); y += dy;
-    draw_kv(y, "MCP", g_has_mcp_token ? "已设置" : "未设置",
+    draw_kv(y, "Wi-Fi", wifi ? "Connected" : "Offline", wifi ? ok : off); y += dy;
+    draw_kv(y, "BLE", ble ? "Connected" : "Waiting", ble ? ok : fg); y += dy;
+    draw_kv(y, "Uptime", uptime, fg); y += dy;
+    draw_kv(y, "Free RAM", heap, fg); y += dy;
+    draw_kv(y, "Battery", battery, bat_color); y += dy;
+    draw_kv(y, "MCP", g_has_mcp_token ? "Set" : "Not set",
             g_has_mcp_token ? ok : dim); y += dy;
 }
 
@@ -385,8 +385,8 @@ const char* op_mode_label(std::uint8_t m)
 const char* audio_output_label(std::uint8_t m)
 {
     switch (m) {
-    case 0: return "自动";
-    case 1: return "内置扬声器";
+    case 0: return "Auto";
+    case 1: return "Built-in speaker";
     case 2: return "Module Audio";
     }
     return "?";
@@ -425,46 +425,46 @@ void draw_button(int i, const char* label, std::uint16_t color, int row_h = kRow
 
 // Settings is split across two tabs so the 6 toggles + apply button fit
 // under kH=240 with kSettingsRowH=30 each. Apply (= save+reboot) lives only
-// on 設定2 — staged values from both pages are merged in apply_and_reboot.
+// on Setup 2 — staged values from both pages are merged in apply_and_reboot.
 //
-//   設定1 — 動作モード / 音声出力 / RTP / 電池ゲージ            (5 rows w/ caption)
-//   設定2 — サーボ恒久 / 起動アルペジオ / 適用                   (4 rows w/ caption)
+//   Setup 1 — run mode / audio out / RTP / battery gauge     (5 rows w/ caption)
+//   Setup 2 — servo master / boot arpeggio / save and restart (4 rows w/ caption)
 void draw_settings()
 {
-    draw_value_row(0, "运行模式",
+    draw_value_row(0, "Run mode",
                    op_mode_label(g_stage_op_mode.load(std::memory_order_relaxed)),
                    kSettingsRowH);
-    draw_value_row(1, "音频输出",
+    draw_value_row(1, "Audio out",
                    audio_output_label(g_stage_audio_output.load(std::memory_order_relaxed)),
                    kSettingsRowH);
-    draw_toggle_row(2, "RTP 音频接收", g_stage_rtp.load(std::memory_order_relaxed), kSettingsRowH);
-    draw_toggle_row(3, "电池显示", g_stage_bat_gauge.load(std::memory_order_relaxed), kSettingsRowH);
+    draw_toggle_row(2, "RTP audio", g_stage_rtp.load(std::memory_order_relaxed), kSettingsRowH);
+    draw_toggle_row(3, "Battery gauge", g_stage_bat_gauge.load(std::memory_order_relaxed), kSettingsRowH);
     g_cv->setFont(kFontBody);
     g_cv->setTextDatum(lgfx::textdatum_t::top_left);
     g_cv->setTextColor(g_cv->color565(150, 150, 150));
-    g_cv->drawString("→ 滑动到 设置2 / 操作",
+    g_cv->drawString("Swipe to Setup 2 / Control",
                      12, kContentY + 4 * kSettingsRowH + 4);
 }
 
 void draw_settings2()
 {
-    draw_toggle_row(0, "舵机（开机启用）", g_stage_servo_master.load(std::memory_order_relaxed),
+    draw_toggle_row(0, "Servos at boot", g_stage_servo_master.load(std::memory_order_relaxed),
                     kSettingsRowH);
-    draw_toggle_row(1, "启动提示音", g_stage_boot_arp.load(std::memory_order_relaxed),
+    draw_toggle_row(1, "Startup chime", g_stage_boot_arp.load(std::memory_order_relaxed),
                     kSettingsRowH);
-    draw_button(2, "保存并重启", g_cv->color565(60, 120, 200), kSettingsRowH);
+    draw_button(2, "Save and restart", g_cv->color565(60, 120, 200), kSettingsRowH);
     g_cv->setFont(kFontBody);
     g_cv->setTextDatum(lgfx::textdatum_t::top_left);
     g_cv->setTextColor(g_cv->color565(150, 150, 150));
-    g_cv->drawString("设置1+2 的修改会在保存后重启",
+    g_cv->drawString("Setup 1 and 2 apply after restart",
                      12, kContentY + 3 * kSettingsRowH + 4);
 }
 
 void draw_control()
 {
     const bool servo_on = g_state->servo.enabled.load(std::memory_order_relaxed);
-    draw_toggle_row(0, "舵机（脱力/恢复）", servo_on);
-    draw_button(1, "重置姿态", g_cv->color565(60, 120, 200));
+    draw_toggle_row(0, "Servos (limp / hold)", servo_on);
+    draw_button(1, "Reset pose", g_cv->color565(60, 120, 200));
 
     // Speaker volume row: 3 hit zones — left third = -10 %, right third =
     // +10 %, center shows the current value and toggles mute. Live (no
@@ -476,7 +476,7 @@ void draw_control()
     g_cv->setFont(kFontBody);
     g_cv->setTextDatum(lgfx::textdatum_t::middle_left);
     g_cv->setTextColor(g_cv->color565(245, 245, 245));
-    g_cv->drawString("音量", rx + 12, ry + rh / 2);
+    g_cv->drawString("Volume", rx + 12, ry + rh / 2);
     // − / + visual hints on the row edges so the user knows they can tap
     // there to nudge the value.
     g_cv->setTextDatum(lgfx::textdatum_t::middle_center);
@@ -485,11 +485,11 @@ void draw_control()
     g_cv->drawString("-", rx + rw / 6, ry + rh / 2);
     g_cv->drawString("+", rx + (5 * rw) / 6, ry + rh / 2);
     // Value in the middle, big enough to read at a glance. While muted the
-    // value is replaced by a red ミュート label — tapping the center toggles
+    // value is replaced by a red Muted label — tapping the center toggles
     // it back (same zone as the mute tap).
     if (g_state->speaker.muted.load(std::memory_order_relaxed)) {
         g_cv->setTextColor(g_cv->color565(230, 110, 110));
-        g_cv->drawString("静音中", rx + rw / 2, ry + rh / 2);
+        g_cv->drawString("Muted", rx + rw / 2, ry + rh / 2);
     } else {
         char buf[16];
         std::snprintf(buf, sizeof(buf), "%u %%", static_cast<unsigned>(pct));
@@ -503,18 +503,18 @@ void draw_control()
     // reflects the live state so the same row dismisses it.
     const bool ap_on = wifi_ap_active();
     draw_button(3,
-                ap_on ? "关闭 AP 模式" : "AP 配网模式",
+                ap_on ? "Stop AP mode" : "Start AP setup",
                 ap_on ? g_cv->color565(200, 90, 60)
                        : g_cv->color565(60, 120, 200));
 }
 
-// --- 範囲設定 (servo range-setting) page --------------------------------------
+// --- Servo range-setting page -------------------------------------------------
 //
 // While this page is the active tab, servo_range_mode is held true (set in
 // handle_tap on tab change, cleared on leave). The servo task drops torque so
 // the user moves the head by hand; the on-screen Y / P readouts update from
 // the periodically-polled present-positions. Buttons capture the live raw
-// position as zero / min / max for the displayed axis. 保存 writes the
+// position as zero / min / max for the displayed axis. Save writes the
 // resulting limits to NVS and reboots so the servo task picks them up.
 
 // Layout: kRowH is too tall to fit two display rows + two button rows + a
@@ -603,7 +603,7 @@ void draw_range()
     draw_range_btn(x0 + bw + gap,      L.y_pitch_btns, bw, kRangeBtnRowH - 4, "P-", min_c);
     draw_range_btn(x0 + 2 * (bw + gap), L.y_pitch_btns, bw, kRangeBtnRowH - 4, "P+", max_c);
 
-    draw_range_btn(12, L.y_save, kW - 24, kRangeSaveH, "保存并重启",
+    draw_range_btn(12, L.y_save, kW - 24, kRangeSaveH, "Save and restart",
                    g_cv->color565(60, 140, 80));
 }
 
@@ -651,7 +651,7 @@ void draw_conversation()
 // a talk can't change the deadline.
 
 constexpr std::uint16_t kLtPresetsS[] = {180, 300, 600};
-constexpr const char* kLtPresetLabels[] = {"3分钟", "5分钟", "10分钟"};
+constexpr const char* kLtPresetLabels[] = {"3 min", "5 min", "10 min"};
 constexpr int kLtPresetY = 150;
 constexpr int kLtPresetH = 36;
 constexpr int kLtStartY = 196;
@@ -670,7 +670,7 @@ void draw_lt_timer()
     const std::uint16_t err = g_cv->color565(235, 100, 100);
 
     // Status line.
-    const char* status = !active ? "待机中" : (remaining < 0 ? "超时!" : "计时中");
+    const char* status = !active ? "Ready" : (remaining < 0 ? "Overtime" : "Running");
     const std::uint16_t status_color = !active ? dim : (remaining < 0 ? err : ok);
     g_cv->setFont(kFontBody);
     g_cv->setTextDatum(lgfx::textdatum_t::top_center);
@@ -713,7 +713,7 @@ void draw_lt_timer()
                                            : g_cv->color565(60, 160, 90);
     g_cv->fillRoundRect(12, kLtStartY, kW - 24, kLtStartH, 6, btn_color);
     g_cv->setTextColor(g_cv->color565(245, 245, 245));
-    g_cv->drawString(active ? "停止" : "开始", kW / 2, kLtStartY + kLtStartH / 2);
+    g_cv->drawString(active ? "Stop" : "Start", kW / 2, kLtStartY + kLtStartH / 2);
 }
 
 void render_page()
@@ -802,7 +802,7 @@ void save_range_and_reboot()
 }
 
 // Called on every tab change so range mode is on iff the user is looking at
-// the 範囲 page. The servo task picks up the change on its next iteration.
+// the Range page. The servo task picks up the change on its next iteration.
 void update_range_mode_for_page(int page)
 {
     g_state->servo.range_mode.store(page == kRange, std::memory_order_relaxed);
@@ -848,7 +848,7 @@ void toggle()
         g_active.store(false, std::memory_order_relaxed);
     } else {
         // Opening — same prep as the corner-tap path: reload NVS-backed
-        // staged values, jump to 情報 page, force a full repaint.
+        // staged values, jump to the Info page, force a full repaint.
         load_staged();
         g_page.store(kInfo, std::memory_order_relaxed);
         g_tab_page.store(0, std::memory_order_relaxed);
@@ -871,7 +871,7 @@ bool handle_tap(int x, int y)
         if (x >= kW - 64 && y < 64) {
             load_staged();
             g_page.store(kInfo, std::memory_order_relaxed);
-            g_tab_page.store(0, std::memory_order_relaxed); // 情報 is on page 0
+            g_tab_page.store(0, std::memory_order_relaxed); // Info is on page 0
             g_active.store(true, std::memory_order_relaxed);
             g_dirty.store(true, std::memory_order_relaxed);
             return true;
@@ -939,8 +939,8 @@ bool handle_tap(int x, int y)
     };
     if (page == kSettings) {
         if (hit_row(0)) {
-            // Cycle operation_mode。順序と選択可能数は config が一元管理 (ASR
-            // 有効時のみ AsrLocal を含む)。
+            // Cycle operation_mode. Order and the selectable set live in config
+            // (AsrLocal is included only when ASR is enabled).
             const auto cur = static_cast<config::OperationMode>(
                 g_stage_op_mode.load(std::memory_order_relaxed));
             const std::uint8_t next =
@@ -1124,8 +1124,8 @@ bool draw(avatar::RichCanvas& canvas)
                                           : static_cast<avatar::RichCanvas*>(&wrapped);
 
     bool need = g_dirty.exchange(false, std::memory_order_relaxed);
-    // The info and 会話 pages have live fields (IP/uptime/heap, conn status /
-    // reconnect count) — refresh ~2 Hz so they stay current. 範囲 also has live
+    // The Info and Talk pages have live fields (IP/uptime/heap, conn status /
+    // reconnect count) — refresh ~2 Hz so they stay current. Range also has live
     // fields (present-position from the servo task) and wants a faster refresh
     // so the captured raw doesn't lag the user's hand.
     const int page = g_page.load(std::memory_order_relaxed);

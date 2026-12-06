@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Kenta IDA <fuga@fugafuga.org>
 // SPDX-License-Identifier: BSL-1.0
 //
-// フォルマント合成 (V2 / Classic 両バリアント) が共有する DSP 部品。
+// DSP pieces shared by both formant-synthesis variants (V2 and Classic).
 #pragma once
 
 #include <cmath>
@@ -11,9 +11,10 @@ namespace stackchan::jtts::internal::dsp {
 
 constexpr float kPi = 3.14159265358979323846f;
 
-// 定 peak-gain バンドパス biquad。並列フォルマント パス用 (Classic の全パス、
-// V2 の摩擦パス)。並列構成はフォルマントごとの振幅 (a1..a3) を直接制御できる
-// ので、子音テーブルのチューニングをそのまま活かせる。
+// Constant peak-gain band-pass biquad, for the parallel formant path (every
+// Classic path, and the V2 frication path). A parallel layout can set each
+// formant's amplitude (a1..a3) directly, so the consonant-table tuning still
+// applies as written.
 class Biquad {
 public:
     void set_bpf(float f0, float bw, float fs) {

@@ -56,7 +56,7 @@ void servo_task_entry(void* arg)
         ESP_LOGI(kTag, "pitch (id=%u) ping OK", scs_servo::kPitchId);
     }
     // Torque on demand: on before moving, released once the spring settles. While the head rests the servos stay quiet,
-    // cool and can be turned by hand. When the on-device 操作 (control) switch sets servo_enabled to false,
+    // cool and can be turned by hand. When the on-device Control switch sets servo_enabled to false,
     // torque is forced off and all motion is suppressed (limp).
     constexpr std::uint32_t kSettleMarginMs = 150;
     auto now_ms = [] { return static_cast<std::uint32_t>(esp_timer_get_time() / 1000); };

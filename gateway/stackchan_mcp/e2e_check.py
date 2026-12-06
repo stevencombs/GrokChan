@@ -4,8 +4,8 @@ Runs four checks in order and prints a PASS/FAIL table; the exit code is
 non-zero when any check fails:
 
 1. Status: ``GET /debug/status`` shows device / gemini / wake_gate online.
-2. Text Q&A: ``POST /debug/inject-text`` injects a question ("自检：现在几点",
-   "self-check: what time is it"); a new transcript must appear within 15 s.
+2. Text Q&A: ``POST /debug/inject-text`` injects a question
+   ("Self-check: what time is it"); a new transcript must appear within 15 s.
 3. Voice wake (only with ``--with-voice``, needs the Mac speaker): ``say -v
    Tingting`` speaks the wake word; ``STACKCHAN_E2E_SAY_DEVICE`` is passed to
    ``say -a`` to pick the output device. A new wake must be recorded within
@@ -23,8 +23,8 @@ Usage::
 Requests go straight to the loopback address and bypass the system proxy (a
 local HTTP_PROXY would hijack localhost). All external I/O (HTTP, child
 processes, sleep, clock) is injectable, so unit tests drive the core logic
-with fakes. The injected prompts are Chinese on purpose: they exercise the
-Chinese voice path.
+with fakes. The injected prompts are short English phrases the voice path
+can speak as-is.
 """
 
 from __future__ import annotations
@@ -44,11 +44,11 @@ from .mac_control import _MEDIA_NO_PLAYER, _media_player_script, _media_state_sc
 
 DEFAULT_BASE_URL = "http://127.0.0.1:8766"
 DEFAULT_TIMEOUT_S = 15.0
-TEXT_QA_PROMPT = "自检：现在几点"
-VOICE_WAKE_UTTERANCE = "Hi Grok. 自检测试"
+TEXT_QA_PROMPT = "Self-check: what time is it"
+VOICE_WAKE_UTTERANCE = "Hi Grok. Self-check."
 SAY_DEVICE_ENV = "STACKCHAN_E2E_SAY_DEVICE"
-MUSIC_PLAY_PROMPT = "帮我放首歌"
-MUSIC_PAUSE_PROMPT = "暂停音乐"
+MUSIC_PLAY_PROMPT = "Play a song for me"
+MUSIC_PAUSE_PROMPT = "Pause the music"
 
 
 @dataclass
@@ -200,7 +200,7 @@ class E2EChecker:
         if not st.get("wake_gate", {}).get("available"):
             problems.append("wake_gate unavailable")
         if problems:
-            return CheckResult(name, False, "；".join(problems))
+            return CheckResult(name, False, "; ".join(problems))
         return CheckResult(name, True, "device / gemini / wake_gate all online")
 
     # ---- check 2: text Q&A --------------------------------------------------

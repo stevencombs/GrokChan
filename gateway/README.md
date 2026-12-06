@@ -1,4 +1,4 @@
-**English** | [简体中文](README.zh-CN.md)
+**English** | [Chinese](README.zh-CN.md)
 
 # Groki Bot Gateway
 
@@ -12,6 +12,8 @@ the firmware and Grok Bot is described in
   microphone and speaker.
 - **"Hi Grok" wake word**, detected on your computer, so the gateway only
   forwards microphone audio to the selected voice backend after you call the robot.
+  The robot's own xAI speech path wakes on "Retro Bot" or a face tap; this
+  keyword is only the computer-side gate.
 - **An MCP server** so Claude Code, Claude Desktop, or any other MCP client
   can make the robot speak and read its status.
 - **Face tracking** on a Mac with a camera: the robot turns its head to
@@ -172,10 +174,9 @@ retraining the model. Set it in `.env` and restart the gateway:
   ```bash
   STACKCHAN_WAKE_PHRASE=hello robot
   STACKCHAN_WAKE_KEYWORD=HH AH0 L OW1 R OW1 B AA2 T @hello_robot
-
-  STACKCHAN_WAKE_PHRASE=小机器人
-  STACKCHAN_WAKE_KEYWORD=x iǎo j ī q ì r én @小机器人
   ```
+
+  A Chinese phrase works the same way: put the phrase in `STACKCHAN_WAKE_PHRASE`, and put pinyin split into initial and final with tone marks in `STACKCHAN_WAKE_KEYWORD`, followed by `@` and that same phrase.
 
 Check a new wake word before relying on it: `kws_offline_repro.py` reads the
 same settings (`--voice` picks another macOS voice, `--wav` uses your own
@@ -231,14 +232,14 @@ log, and <http://127.0.0.1:8766/debug/status> returns JSON.
 
 In the Groki Bot BLE settings page
 (<https://josssphzhou.github.io/groki-bot/settings.html>, desktop Chrome
-or Edge), tab "对话" (Conversation):
+or Edge), Conversation tab:
 
-1. Provider: "XiaoZhi 服务器" (XiaoZhi server).
-2. "XiaoZhi 服务器 URL": `ws://<your computer's LAN IP>:8765`
+1. Provider: "XiaoZhi server".
+2. XiaoZhi server URL: `ws://<your computer's LAN IP>:8765`
    (find the IP with `ipconfig getifaddr en0` on macOS or `hostname -I` on Linux).
-3. "XiaoZhi 令牌" (token): the same value as `STACKCHAN_TOKEN`, or empty if
+3. XiaoZhi token: the same value as `STACKCHAN_TOKEN`, or empty if
    you left that empty.
-4. "保存并重启" (Save and restart).
+4. Save and restart.
 
 `/debug/status` should now show `"device": {"connected": true, ...}`. Say
 "Hi Grok" and start talking (or "Hey Groki" if you set

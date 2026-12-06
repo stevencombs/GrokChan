@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Kenta IDA <fuga@fugafuga.org>
 // SPDX-License-Identifier: BSL-1.0
 //
-// .jvox codec=1 (IMA-ADPCM 4bit) の展開。エンコードはホスト側
-// (tools/jvox/pack_jvox.py --adpcm) で行い、デバイスは展開のみ。
+// Expand .jvox codec=1 (IMA-ADPCM, 4-bit). Encoding is done on the host
+// (tools/jvox/pack_jvox.py --adpcm). The device only expands.
 #include <cstring>
 
 #include "jtts/jvox.hpp"
@@ -32,7 +32,7 @@ std::uint32_t rd_u32(const std::uint8_t* p) {
            (static_cast<std::uint32_t>(p[2]) << 16) | (static_cast<std::uint32_t>(p[3]) << 24);
 }
 
-// blob のヘッダを検査して pcm ブロックの手前までのサイズを返す。不正なら 0。
+// Check the blob header and return the size up to the pcm block. 0 if invalid.
 std::size_t prefix_size(std::span<const std::uint8_t> blob) {
     if (blob.size() < kHeaderSize) return 0;
     if (std::memcmp(blob.data(), "JVOX", 4) != 0) return 0;
@@ -66,7 +66,7 @@ bool decode_adpcm(std::span<const std::uint8_t> blob, std::span<std::uint8_t> ou
     const std::size_t want = decoded_size(blob);
     if (want == 0 || out.size() != want) return false;
 
-    // ヘッダ + UnitRec + marks をそのままコピーして codec を 0 に。
+    // Copy the header, UnitRecs, and marks as-is, then set the codec to 0.
     std::memcpy(out.data(), blob.data(), pre);
     out[5] = 0;
 

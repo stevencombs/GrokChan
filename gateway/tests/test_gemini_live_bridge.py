@@ -348,8 +348,8 @@ def test_mac_tool_declarations_include_response_schema():
 
 
 def test_build_live_config_includes_system_instruction_and_tools():
-    cfg = build_live_config(system_instruction="你好")
-    assert cfg.system_instruction.parts[0].text == "你好"
+    cfg = build_live_config(system_instruction="Hello")
+    assert cfg.system_instruction.parts[0].text == "Hello"
     assert _modality_values(cfg.response_modalities) == ["AUDIO"]
     assert len(cfg.tools) == 2
     assert cfg.tools[0].google_search is not None
@@ -357,14 +357,14 @@ def test_build_live_config_includes_system_instruction_and_tools():
 
 
 def test_build_live_config_includes_google_search():
-    cfg = build_live_config(system_instruction="你好")
+    cfg = build_live_config(system_instruction="Hello")
     assert len(cfg.tools) == 2
     assert cfg.tools[0].google_search is not None
     assert cfg.tools[1].function_declarations
 
 
 def test_build_live_config_enables_session_resumption():
-    cfg = build_live_config(system_instruction="你好")
+    cfg = build_live_config(system_instruction="Hello")
     assert cfg.session_resumption is not None
     assert cfg.session_resumption.handle is None
 
@@ -375,7 +375,7 @@ def test_build_live_config_enables_context_compression_and_manual_vad(monkeypatc
     monkeypatch.delenv("STACKCHAN_VAD_SILENCE_MS", raising=False)
     monkeypatch.delenv("STACKCHAN_MANUAL_VAD", raising=False)
 
-    cfg = build_live_config(system_instruction="你好")
+    cfg = build_live_config(system_instruction="Hello")
 
     assert cfg.context_window_compression.trigger_tokens == 25_000
     assert cfg.context_window_compression.sliding_window.target_tokens == 8_000
@@ -389,7 +389,7 @@ def test_build_live_config_uses_context_and_automatic_vad_env(monkeypatch):
     monkeypatch.setenv("STACKCHAN_VAD_SILENCE_MS", "750")
     monkeypatch.setenv("STACKCHAN_MANUAL_VAD", "0")
 
-    cfg = build_live_config(system_instruction="你好")
+    cfg = build_live_config(system_instruction="Hello")
 
     assert cfg.context_window_compression.trigger_tokens == 30_000
     assert cfg.context_window_compression.sliding_window.target_tokens == 9_000
@@ -399,7 +399,7 @@ def test_build_live_config_uses_context_and_automatic_vad_env(monkeypatch):
 
 def test_build_live_config_uses_session_resumption_handle():
     cfg = build_live_config(
-        system_instruction="你好",
+        system_instruction="Hello",
         session_resumption_handle="resume-1",
     )
     assert cfg.session_resumption.handle == "resume-1"
@@ -431,11 +431,11 @@ def test_system_instruction_appends_personality(monkeypatch):
     """The personality file is appended below the base operational rules."""
 
     def fake_loader() -> str:
-        return "我是桌上的小机器人，好奇又有点害羞。"
+        return "I am a small desk robot, curious and a little shy."
 
     instruction = build_system_instruction(personality_loader=fake_loader)
     assert default_system_instruction() in instruction
-    assert "我是桌上的小机器人" in instruction
+    assert "I am a small desk robot" in instruction
     assert "# Personality" in instruction
 
 
@@ -842,7 +842,7 @@ async def test_ask_claude_sets_thinking_face_while_processing():
     bridge = _bridge()
     bridge._claude_bin = "/nonexistent/claude"
 
-    result = await bridge._dispatch_ask_claude({"question": "分析一下"})
+    result = await bridge._dispatch_ask_claude({"question": "Take a look"})
     await asyncio.sleep(0)
 
     assert result["ok"] is False
@@ -936,7 +936,7 @@ async def test_dispatch_ask_claude_uses_configured_model(monkeypatch, configured
 
     monkeypatch.setattr(bridge_mod.asyncio, "create_subprocess_exec", fake_exec)
     bridge = _bridge()
-    result = await bridge._dispatch_ask_claude({"question": "分析一下"})
+    result = await bridge._dispatch_ask_claude({"question": "Take a look"})
 
     assert result == {"ok": True, "answer": "answer"}
     argv = calls[0]
@@ -947,7 +947,7 @@ async def test_dispatch_ask_claude_uses_configured_model(monkeypatch, configured
 async def test_dispatch_ask_claude_not_found():
     bridge = _bridge()
     bridge._claude_bin = "/nonexistent/claude"
-    result = await bridge._dispatch_ask_claude({"question": "分析一下"})
+    result = await bridge._dispatch_ask_claude({"question": "Take a look"})
     assert result["ok"] is False
     assert "not found" in result["error"]
 
@@ -1165,10 +1165,10 @@ async def test_inject_user_text_sends_realtime_text_only(fake_google_genai):
 
     bridge._session = FakeSession()
 
-    active = await bridge.inject_user_text("放一首歌")
+    active = await bridge.inject_user_text("Play a song")
 
     assert active is True
-    assert sent == [{"text": "放一首歌"}]
+    assert sent == [{"text": "Play a song"}]
     assert list(sent[0]) == ["text"]
 
 
@@ -1186,9 +1186,9 @@ async def test_announce_mac_task_sends_system_realtime_text_only(fake_google_gen
     await bridge._announce_mac_task(
         {
             "id": 7,
-            "task": "整理桌面截图",
+            "task": "tidy the desktop screenshots",
             "status": "done",
-            "result": "已整理 3 张截图",
+            "result": "Tidied 3 screenshots",
         }
     )
 
@@ -1198,7 +1198,7 @@ async def test_announce_mac_task_sends_system_realtime_text_only(fake_google_gen
     assert "[System notice, not the user speaking]" in text
     assert "Background task #7" in text
     assert "has finished" in text
-    assert "已整理 3 张截图" in text
+    assert "Tidied 3 screenshots" in text
     assert "in their language" in text
 
 
@@ -1335,11 +1335,11 @@ async def test_handle_text_chunks_buffered_until_turn_complete():
             self.server_content = Content(parts, complete)
 
     # Stream three fragments, last one with turn_complete=True.
-    await bridge._handle_message(Resp([Part("好的，")], False))
-    await bridge._handle_message(Resp([Part("我抬一下")], False))
-    await bridge._handle_message(Resp([Part("头。")], True))
+    await bridge._handle_message(Resp([Part("Okay, ")], False))
+    await bridge._handle_message(Resp([Part("I'll look ")], False))
+    await bridge._handle_message(Resp([Part("up!")], True))
 
-    assert captured == ["好的，我抬一下头。"]
+    assert captured == ["Okay, I'll look up!"]
 
 
 @pytest.mark.asyncio
@@ -1652,10 +1652,10 @@ async def test_handle_output_transcription_flushes_when_finished():
         def __init__(self, text: str, finished: bool):
             self.server_content = Content(text, finished)
 
-    await bridge._handle_message(Resp("好的，", False))
-    await bridge._handle_message(Resp("我抬头", True))
+    await bridge._handle_message(Resp("Okay, ", False))
+    await bridge._handle_message(Resp("I'll look up", True))
 
-    assert captured == ["好的，我抬头"]
+    assert captured == ["Okay, I'll look up"]
 
 
 # --- session lifecycle / reconnect -------------------------------------------
@@ -2572,7 +2572,7 @@ def _run_ask_grokbot(monkeypatch, fake_iter, *, wait_for: int):
         bridge._set_face = _no_face
         session = Session()
         bridge._session = session
-        result = await bridge._dispatch_tool("ask_grokbot", {"task": "打开苹果官网"})
+        result = await bridge._dispatch_tool("ask_grokbot", {"task": "Open the Apple website"})
         for _ in range(100):
             if len(session.texts) >= wait_for:
                 break
@@ -2585,41 +2585,41 @@ def _run_ask_grokbot(monkeypatch, fake_iter, *, wait_for: int):
 def test_ask_grokbot_relays_each_reply_into_live_session(monkeypatch):
     """The agent cannot reach the robot's speaker: every reply piece is pushed
     into the Live session so Gemini says it."""
-    monkeypatch.setenv("STACKCHAN_TOOL_BOT", "助手")
+    monkeypatch.setenv("STACKCHAN_TOOL_BOT", "assistant")
     monkeypatch.setenv("STACKCHAN_TOOL_BOT_ID", "bot-id-123")
     calls: list[dict] = []
 
     def fake_iter(text, *, timeout_s=None, bot=None, bot_id=None):
         calls.append({"text": text, "bot": bot, "bot_id": bot_id})
-        yield {"reply": "好，我这就去办。", "event": "first"}
-        yield {"reply": "办好了，网页已经打开。", "event": "more"}
+        yield {"reply": "Okay, I'll do that.", "event": "first"}
+        yield {"reply": "Done. The page is open.", "event": "more"}
 
     result, session = _run_ask_grokbot(monkeypatch, fake_iter, wait_for=2)
-    assert result["ok"] is True and result["say"] == "Sent to 助手."
-    assert calls and calls[0]["bot"] == "助手" and calls[0]["bot_id"] == "bot-id-123"
-    assert calls[0]["text"].endswith("打开苹果官网")
+    assert result["ok"] is True and result["say"] == "Sent to assistant."
+    assert calls and calls[0]["bot"] == "assistant" and calls[0]["bot_id"] == "bot-id-123"
+    assert calls[0]["text"].endswith("Open the Apple website")
     assert calls[0]["text"].startswith("[Voice task forwarded")  # default read-aloud prefix
     assert len(session.texts) == 2
-    assert "助手 replied" in session.texts[0] and "好，我这就去办。" in session.texts[0]
+    assert "assistant replied" in session.texts[0] and "Okay, I'll do that." in session.texts[0]
     assert "in the user's language" in session.texts[0]
-    assert "办好了，网页已经打开。" in session.texts[1]
+    assert "Done. The page is open." in session.texts[1]
 
 
 def test_ask_grokbot_empty_prefix_sends_task_as_is(monkeypatch):
-    monkeypatch.setenv("STACKCHAN_TOOL_BOT", "助手")
+    monkeypatch.setenv("STACKCHAN_TOOL_BOT", "assistant")
     monkeypatch.setenv("STACKCHAN_TOOL_BOT_PREFIX", "")
     calls: list[str] = []
 
     def fake_iter(text, *, timeout_s=None, bot=None, bot_id=None):
         calls.append(text)
-        yield {"reply": "好。", "event": "first"}
+        yield {"reply": "Okay.", "event": "first"}
 
     _run_ask_grokbot(monkeypatch, fake_iter, wait_for=1)
-    assert calls == ["打开苹果官网"]
+    assert calls == ["Open the Apple website"]
 
 
 def test_ask_grokbot_failure_pushes_one_notice(monkeypatch):
-    monkeypatch.setenv("STACKCHAN_TOOL_BOT", "助手")
+    monkeypatch.setenv("STACKCHAN_TOOL_BOT", "assistant")
 
     def fake_iter(text, *, timeout_s=None, bot=None, bot_id=None):
         raise RuntimeError("forwarding service down")
@@ -2628,7 +2628,7 @@ def test_ask_grokbot_failure_pushes_one_notice(monkeypatch):
     result, session = _run_ask_grokbot(monkeypatch, fake_iter, wait_for=1)
     assert result["ok"] is True
     assert len(session.texts) == 1
-    assert "Sending the task to 助手 failed" in session.texts[0]
+    assert "Sending the task to assistant failed" in session.texts[0]
 
 
 # ---- language: English prompt, replies in the user's language ---------------

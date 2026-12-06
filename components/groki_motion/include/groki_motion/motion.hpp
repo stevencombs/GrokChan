@@ -39,10 +39,16 @@ public:
     void retarget(float target, std::uint16_t speed) noexcept;
     bool step(float dt_s, float min_deg, float max_deg) noexcept;
 
-    bool initialized() const noexcept { return initialized_; }
+    bool initialized() const noexcept {
+        return initialized_;
+    }
     bool moving() const noexcept;
-    float current() const noexcept { return current_deg_; }
-    float target() const noexcept { return target_deg_; }
+    float current() const noexcept {
+        return current_deg_;
+    }
+    float target() const noexcept {
+        return target_deg_;
+    }
 
 private:
     bool initialized_{false};
@@ -54,10 +60,8 @@ private:
 
 // Pose generators for being petted and for idle looking around. entropy
 // seeds the random choice, so the same value gives the same pose.
-Pose head_pet_pose(float base_yaw_deg, float base_pitch_deg, Limits limits,
-                   std::uint32_t entropy) noexcept;
-Pose idle_pose(float current_yaw_deg, float current_pitch_deg, Limits limits,
-               std::uint32_t entropy) noexcept;
+Pose head_pet_pose(float base_yaw_deg, float base_pitch_deg, Limits limits, std::uint32_t entropy) noexcept;
+Pose idle_pose(float current_yaw_deg, float current_pitch_deg, Limits limits, std::uint32_t entropy) noexcept;
 
 // Four rounds of left/right wobble after a stroke. speed_override is consumed
 // once per target change, so the caller writes the speed again before every
@@ -65,8 +69,7 @@ Pose idle_pose(float current_yaw_deg, float current_pitch_deg, Limits limits,
 constexpr std::uint16_t kNadenadeWobbleSpeed = 800;
 constexpr float kNadenadeWobbleDeg = 8.0f;
 constexpr int kNadenadeWobbleRounds = 4;
-constexpr std::size_t kNadenadeWobbleStepCount =
-    static_cast<std::size_t>(kNadenadeWobbleRounds) * 2;
+constexpr std::size_t kNadenadeWobbleStepCount = static_cast<std::size_t>(kNadenadeWobbleRounds) * 2;
 
 struct ServoCommand {
     float yaw_deg;
@@ -74,5 +77,34 @@ struct ServoCommand {
 };
 
 std::array<ServoCommand, kNadenadeWobbleStepCount> nadenade_wobble_steps() noexcept;
+
+// Ear-LED pattern while a happy-dance step is showing. 0 leaves the strip
+// on its normal power / speech pattern. led_task reads the same values.
+enum class DanceLed : std::uint8_t {
+    None = 0,
+    Rainbow = 1,
+    Gold = 2,
+    PinkCyan = 3,
+};
+
+struct DanceStep {
+    float yaw_deg;
+    float pitch_deg;
+    std::uint16_t speed;
+    std::uint16_t hold_ms;
+    DanceLed led;
+};
+
+inline constexpr std::size_t kHappyDanceCount = 3;
+
+struct DanceView {
+    const char* name;
+    const DanceStep* steps;
+    std::size_t count;
+    std::uint32_t total_ms;
+};
+
+// One of the cheerful routines. The same entropy always picks the same one.
+DanceView happy_dance(std::uint32_t entropy) noexcept;
 
 } // namespace stackchan::groki_motion

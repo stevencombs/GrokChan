@@ -73,7 +73,7 @@ int main() {
     {
         SharedState st;
         const std::uint32_t before = st.face.activity_seq.load();
-        st.set_balloon_text("在！", 1000);
+        st.set_balloon_text("Here!", 1000);
         CHECK(st.face.activity_seq.load() == before + 1);
     }
 

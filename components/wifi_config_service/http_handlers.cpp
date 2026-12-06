@@ -78,9 +78,9 @@ void apply_immediate_num(const char* id, std::uint32_t v)
     config::notify_config_change(*d, snap);
 }
 
-// String 版。g_active の str フィールドへ書き、単一キー保存 + 通知。g_active の
-// 読み手(require_auth / status / settings_get)は既に g_mutex 下で読むため、
-// str の即時書き込みでもデータ競合しない。
+// String variant. Writes g_active's str field, saves that one key, and notifies.
+// Readers of g_active (require_auth / status / settings_get) already run under
+// g_mutex, so writing the string immediately does not race.
 void apply_immediate_str(const char* id, std::string value)
 {
     const auto* d = config::registry::find(id);
@@ -207,7 +207,7 @@ bool require_auth(httpd_req_t* req)
     const std::string expected = g_active.auth_password;
     xSemaphoreGive(g_mutex);
     // SoftAP provisioning: trust the user — they had to physically tap the
-    // on-device "AP モード" button to get here, and iOS's captive-portal flow
+    // on-device "Start AP setup" button to get here, and iOS's captive-portal flow
     // doesn't carry the WWW-Authenticate prompt reliably.
     if (ap_mode) return true;
     if (expected.empty()) return true;
@@ -378,7 +378,7 @@ esp_err_t handle_status_get(httpd_req_t* req)
     const bool range_mode = g_servo_range_mode;
     const bool has_camera = static_cast<bool>(g_camera_capture_sink);
     config::ServoPositionsGetter pos_getter = g_servo_positions_getter;
-    const bool has_mcp = !g_mcp_active_token.empty();  // ロック下でスナップショット
+    const bool has_mcp = !g_mcp_active_token.empty();  // snapshot while the lock is held
     xSemaphoreGive(g_mutex);
 
     config::ServoPositionsView pos{-1, -1};
@@ -560,7 +560,7 @@ esp_err_t handle_led_mouth_sync_post(httpd_req_t* req)
     std::string body;
     if (read_body_str(req, body, 8) != ESP_OK) return ESP_OK;
     const bool enabled = !body.empty() && (body[0] == '1' || body[0] == 't' || body[0] == 'y');
-    apply_immediate_num("led-mouth-sync", enabled ? 1 : 0);  // 即時反映 (led_task)
+    apply_immediate_num("led-mouth-sync", enabled ? 1 : 0);  // apply now (led_task)
     return send_empty(req);
 }
 
@@ -618,7 +618,7 @@ esp_err_t handle_lip_sync_mode_post(httpd_req_t* req)
         httpd_resp_set_status(req, "400 Bad Request");
         return send_text(req, "lip_sync_mode out of range");
     }
-    apply_immediate_num("lip-sync-mode", static_cast<std::uint32_t>(v));  // 即時反映 (led_task)
+    apply_immediate_num("lip-sync-mode", static_cast<std::uint32_t>(v));  // apply now (led_task)
     return send_empty(req);
 }
 
@@ -640,7 +640,7 @@ esp_err_t handle_barge_in_enabled_post(httpd_req_t* req)
     std::string body;
     if (read_body_str(req, body, 8) != ESP_OK) return ESP_OK;
     const bool enabled = !body.empty() && (body[0] == '1' || body[0] == 't' || body[0] == 'y');
-    apply_immediate_num("barge-in", enabled ? 1 : 0);  // 即時反映 (SharedState barge_in_enabled)
+    apply_immediate_num("barge-in", enabled ? 1 : 0);  // apply now (SharedState barge_in_enabled)
     return send_empty(req);
 }
 
@@ -662,7 +662,7 @@ esp_err_t handle_startup_arpeggio_post(httpd_req_t* req)
     std::string body;
     if (read_body_str(req, body, 8) != ESP_OK) return ESP_OK;
     const bool enabled = !body.empty() && (body[0] == '1' || body[0] == 't' || body[0] == 'y');
-    // boot-only 設定: 実行時の反映先は無いが、staging+Apply+再起動を経ずに即永続化する。
+    // Boot-only setting: nothing to apply at runtime, but persist immediately without staging, Apply, and reboot.
     apply_immediate_num("startup-arpeggio", enabled ? 1 : 0);
     return send_empty(req);
 }
@@ -703,7 +703,7 @@ esp_err_t handle_mcp_token_post(httpd_req_t* req)
     // /mcp/*, or falls back to the Kconfig build-time default if present).
     std::string body;
     if (read_body_str(req, body, 128) != ESP_OK) return ESP_OK;
-    // 即時反映: MCP 認証キャッシュ g_mcp_active_token を live 更新(空 body で無効化)。
+    // Apply now: update the MCP auth cache g_mcp_active_token live (an empty body disables it).
     xSemaphoreTake(g_mutex, portMAX_DELAY);
     g_mcp_active_token = body;
     xSemaphoreGive(g_mutex);
@@ -801,8 +801,8 @@ esp_err_t handle_auth_password_post(httpd_req_t* req)
     if (!require_auth(req)) return ESP_OK;
     std::string body;
     if (read_body_str(req, body, kMaxAuthPassword) != ESP_OK) return ESP_OK;
-    // 即時反映: require_auth が g_active.auth_password を毎リクエスト参照するので
-    // 次のリクエストから新パスワードが効く(再起動不要)。
+    // Apply now: require_auth reads g_active.auth_password on every request, so
+    // the new password takes effect on the next request (no reboot).
     apply_immediate_str("auth-password", std::move(body));
     return send_empty(req);
 }
@@ -1269,9 +1269,10 @@ esp_err_t handle_avatar_dsl_reset_post(httpd_req_t* req)
     return send_json(req, R"({"ok":true})");
 }
 
-// --- 音声 DB (.jvox) --------------------------------------------------------
-// 単位連結 TTS の音声 DB。body は数百 KB になるので内部 RAM の vector では
-// なく PSRAM に受ける。検証/保存/live ロードは sink (main/voice_db) 側。
+// --- Voice DB (.jvox) -------------------------------------------------------
+// Unit-selection TTS voice DB. The body is a few hundred KB, so it is received
+// in PSRAM rather than an internal-RAM vector. Validate, save, and live-load
+// happen in the sink (main/voice_db).
 
 esp_err_t handle_voice_db_post(httpd_req_t* req)
 {
@@ -1347,9 +1348,9 @@ esp_err_t handle_voice_db_clear_post(httpd_req_t* req)
     return send_json(req, R"({"ok":true})");
 }
 
-// --- HMM ボイス (.htsvoice) -------------------------------------------------
-// body は最大 ~2 MB。PSRAM に受けて sink (main/hmm_voice) が flash の voice
-// パーティションへ書く。
+// --- HMM voice (.htsvoice) --------------------------------------------------
+// The body is up to about 2 MB. Receive it in PSRAM; the sink (main/hmm_voice)
+// writes it to the voice partition in flash.
 
 esp_err_t handle_hmm_voice_post(httpd_req_t* req)
 {
@@ -1359,7 +1360,7 @@ esp_err_t handle_hmm_voice_post(httpd_req_t* req)
     xSemaphoreGive(g_mutex);
     if (!sink) return send_error(req, "503 Service Unavailable", "hmm-voice sink not ready");
 
-    constexpr std::size_t kMax = 4 * 1024 * 1024 - 16;  // voice パーティション上限
+    constexpr std::size_t kMax = 4 * 1024 * 1024 - 16;  // voice partition cap
     const int len = req->content_len;
     if (len <= 0 || static_cast<std::size_t>(len) > kMax) {
         return send_error(req, "413 Payload Too Large", "htsvoice must be 1 B .. 4 MiB");
@@ -1413,8 +1414,8 @@ esp_err_t handle_hmm_voice_get(httpd_req_t* req)
     return send_json(req, body);
 }
 
-// GET /api/voices — Pages の voices.json マニフェストを HTTPS プロキシして返す
-// (AP モードの iOS からもデバイス経由で取得できる)。STA が落ちていれば 502。
+// GET /api/voices — HTTPS-proxy the Pages voices.json manifest
+// (an iPhone on the setup AP can fetch it through the device). 502 if STA is down.
 esp_err_t handle_voices_get(httpd_req_t* req)
 {
     if (!require_auth(req)) return ESP_OK;
@@ -1425,11 +1426,11 @@ esp_err_t handle_voices_get(httpd_req_t* req)
     return send_json(req, body.c_str());
 }
 
-// POST /api/hmm-voice/fetch — body = ボイス ID (例 "mei")。デバイスが Pages から
-// .htsvoice を同期ダウンロードして voice パーティションへインストールする。
-// httpd タスク (16 KiB 内部スタック) 上で mbedTLS + hts パースを走らせるので、
-// このリクエストはダウンロード完了までブロックする (数〜数十秒)。UI は spinner
-// を出して待つ。
+// POST /api/hmm-voice/fetch — body = voice id (for example "mei"). The device
+// downloads the .htsvoice from Pages and installs it on the voice partition.
+// mbedTLS and the hts parse run on the httpd task (16 KiB internal stack), so
+// this request blocks until the download finishes (several to tens of seconds).
+// The UI shows a spinner and waits.
 esp_err_t handle_hmm_voice_fetch_post(httpd_req_t* req)
 {
     if (!require_auth(req)) return ESP_OK;
@@ -1486,8 +1487,8 @@ constexpr std::size_t kMaxMcpBalloonBytes = 1024;
 
 bool mcp_auth_ok(httpd_req_t* req)
 {
-    // mcp-token は即時反映(handle_mcp_token_post が g_mutex 下で更新)するため、
-    // ロック下でスナップショットしてから比較する(std::string の競合回避)。
+    // mcp-token applies immediately (handle_mcp_token_post updates it under
+    // g_mutex), so snapshot under the lock before comparing (avoids a std::string race).
     xSemaphoreTake(g_mutex, portMAX_DELAY);
     const std::string token = g_mcp_active_token;
     xSemaphoreGive(g_mutex);

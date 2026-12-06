@@ -45,8 +45,8 @@ std::optional<Db> Db::parse(std::span<const std::uint8_t> blob) {
     if (blob.size() < kHeaderSize) return std::nullopt;
     if (std::memcmp(blob.data(), "JVOX", 4) != 0) return std::nullopt;
     if (blob[4] != 1) return std::nullopt;  // version
-    if (blob[5] != 0) return std::nullopt;  // codec: i16 のみ
-    // marks / pcm を u16/i16 として直接指すため 2 バイト アライン必須。
+    if (blob[5] != 0) return std::nullopt;  // codec: i16 only
+    // marks and pcm are read as u16/i16 in place, so the blob must be 2-byte aligned.
     if ((reinterpret_cast<std::uintptr_t>(blob.data()) & 1u) != 0) return std::nullopt;
 
     Db db;
@@ -70,12 +70,12 @@ std::optional<Db> Db::parse(std::span<const std::uint8_t> blob) {
     db.pcm_ = reinterpret_cast<const std::int16_t*>(blob.data() + off);
     db.pcm_total_ = static_cast<std::uint32_t>((blob.size() - off) / 2);
 
-    // 全レコードの範囲を前もって検証しておく (find() 側を無検査にできる)。
+    // Range-check every record up front so find() can skip the checks.
     std::uint32_t marks_seen = 0;
     for (std::uint16_t i = 0; i < db.unit_count_; ++i) {
         UnitRec r = read_unit(db.units_ + kUnitRecSize * i);
         if (r.pcm_off + r.pcm_len > db.pcm_total_) return std::nullopt;
-        if (r.pcm_len > 0xFFFF) return std::nullopt;  // marks が u16 で指せる範囲
+        if (r.pcm_len > 0xFFFF) return std::nullopt;  // marks are u16 offsets, so pcm_len must fit
         marks_seen += r.mark_count;
         if (marks_seen > db.marks_total_) return std::nullopt;
     }

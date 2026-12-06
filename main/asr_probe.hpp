@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Kenta IDA <fuga@fugafuga.org>
 // SPDX-License-Identifier: BSL-1.0
 #pragma once
-// [ASR Phase 0/1] esp-sr AFE + WakeNet のブリングアップ。ウェイクワード
-// 検出時に SharedState 経由で表情+吹き出しを駆動する。
-// CONFIG_STACKCHAN_ASR_ENABLED の時だけ app_main から一度呼ぶ。
+// [ASR Phase 0/1] Bring up esp-sr AFE + WakeNet. On wake-word detection,
+// drive the expression and balloon through SharedState.
+// app_main calls this once, and only when CONFIG_STACKCHAN_ASR_ENABLED.
 namespace stackchan::app {
 class SharedState;
 }

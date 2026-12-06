@@ -715,7 +715,7 @@ class GeminiVoiceProxy:
 
         # Gemini 3.1 Flash Live rejects send_client_content for live updates
         # (only allowed for seeding initial history). Use send_realtime_input
-        # which works on both 2.5 and 3.1. The "复述" prompt is a hint; the
+        # which works on both 2.5 and 3.1. The "repeat after me" prompt is a hint; the
         # model may rephrase, which is fine for a desktop pet — perfect
         # word-for-word TTS is what tts/voicevox is for.
         prompt = (

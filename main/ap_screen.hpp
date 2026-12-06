@@ -21,7 +21,7 @@ bool active();
 bool draw(M5GFX& display);
 
 // Touch handling. Returns true when AP screen owns the tap (= AP is up).
-// Inside, taps on the on-screen "終了" button disable AP mode; taps that
+// Inside, taps on the on-screen "Stop AP mode" button disable AP mode; taps that
 // missed the button are still swallowed so they don't leak through to the
 // device_ui underneath.
 bool handle_tap(int x, int y);

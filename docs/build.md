@@ -1,4 +1,4 @@
-[English](build.md) | [中文](build.zh-CN.md) | [日本語](build.ja.md)
+[English](build.md) | [Chinese](build.zh-CN.md) | [Japanese](build.ja.md)
 
 [Path 1: firmware only](voice-backends.md#path-1-firmware-only)
 

@@ -55,6 +55,10 @@ public:
 
     std::size_t size() const noexcept override { return kCount; }
 
+    // DIAG only. Light one candidate data pin bright white for 1.5 s, then
+    // clear it. The RMT channel is released when this returns.
+    static void probe_white(int gpio, const char* desc);
+
 private:
     int data_gpio_{kDataGpioCoreS3};
     led_strip_handle_t handle_{nullptr};

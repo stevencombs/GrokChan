@@ -9,22 +9,23 @@ namespace stackchan::groki_motion {
 
 namespace {
 
-float clamp_float(float value, float low, float high) noexcept
-{
-    if (value < low) return low;
-    if (value > high) return high;
+float clamp_float(float value, float low, float high) noexcept {
+    if (value < low)
+        return low;
+    if (value > high)
+        return high;
     return value;
 }
 
-std::uint16_t clamp_speed(std::uint16_t speed) noexcept
-{
-    if (speed < 100) return 100;
-    if (speed > 1000) return 1000;
+std::uint16_t clamp_speed(std::uint16_t speed) noexcept {
+    if (speed < 100)
+        return 100;
+    if (speed > 1000)
+        return 1000;
     return speed;
 }
 
-std::uint32_t next_rand(std::uint32_t& x) noexcept
-{
+std::uint32_t next_rand(std::uint32_t& x) noexcept {
     // A small deterministic mixer expands one esp_random() value into several stable choices
     // without adding a runtime dependency here.
     x ^= x << 13;
@@ -33,23 +34,21 @@ std::uint32_t next_rand(std::uint32_t& x) noexcept
     return x;
 }
 
-int rand_int(std::uint32_t& seed, int low, int high) noexcept
-{
-    if (high <= low) return low;
+int rand_int(std::uint32_t& seed, int low, int high) noexcept {
+    if (high <= low)
+        return low;
     const auto span = static_cast<std::uint32_t>(high - low + 1);
     return low + static_cast<int>(next_rand(seed) % span);
 }
 
-float rand_float(std::uint32_t& seed, float low, float high) noexcept
-{
+float rand_float(std::uint32_t& seed, float low, float high) noexcept {
     const float unit = static_cast<float>(next_rand(seed)) / static_cast<float>(UINT32_MAX);
     return low + (high - low) * unit;
 }
 
 } // namespace
 
-SpringParams spring_params_for_speed(std::uint16_t speed) noexcept
-{
+SpringParams spring_params_for_speed(std::uint16_t speed) noexcept {
     speed = clamp_speed(speed);
 
     // Speed maps to spring parameters with the quadratic curve of M5Stack's motion layer: at speed=500
@@ -70,16 +69,14 @@ SpringParams spring_params_for_speed(std::uint16_t speed) noexcept
     };
 }
 
-void SpringAxis::reset(float value) noexcept
-{
+void SpringAxis::reset(float value) noexcept {
     initialized_ = true;
     target_deg_ = value;
     current_deg_ = value;
     velocity_deg_s_ = 0.0f;
 }
 
-void SpringAxis::retarget(float target, std::uint16_t speed) noexcept
-{
+void SpringAxis::retarget(float target, std::uint16_t speed) noexcept {
     if (!initialized_) {
         reset(target);
     }
@@ -87,14 +84,12 @@ void SpringAxis::retarget(float target, std::uint16_t speed) noexcept
     target_deg_ = target;
 }
 
-bool SpringAxis::moving() const noexcept
-{
+bool SpringAxis::moving() const noexcept {
     return std::fabs(velocity_deg_s_) > params_.rest_speed_deg_s ||
            std::fabs(target_deg_ - current_deg_) > params_.rest_delta_deg;
 }
 
-bool SpringAxis::step(float dt_s, float min_deg, float max_deg) noexcept
-{
+bool SpringAxis::step(float dt_s, float min_deg, float max_deg) noexcept {
     if (!initialized_) {
         reset(clamp_float(target_deg_, min_deg, max_deg));
         return false;
@@ -108,11 +103,12 @@ bool SpringAxis::step(float dt_s, float min_deg, float max_deg) noexcept
         return false;
     }
 
-    if (dt_s <= 0.0f) dt_s = 0.02f;
-    if (dt_s > 0.05f) dt_s = 0.05f;
+    if (dt_s <= 0.0f)
+        dt_s = 0.02f;
+    if (dt_s > 0.05f)
+        dt_s = 0.05f;
 
-    const float acceleration = params_.stiffness * (target_deg_ - current_deg_) -
-                               params_.damping * velocity_deg_s_;
+    const float acceleration = params_.stiffness * (target_deg_ - current_deg_) - params_.damping * velocity_deg_s_;
     velocity_deg_s_ += acceleration * dt_s;
     current_deg_ += velocity_deg_s_ * dt_s;
 
@@ -132,9 +128,7 @@ bool SpringAxis::step(float dt_s, float min_deg, float max_deg) noexcept
     return true;
 }
 
-Pose head_pet_pose(float base_yaw_deg, float base_pitch_deg, Limits limits,
-                   std::uint32_t entropy) noexcept
-{
+Pose head_pet_pose(float base_yaw_deg, float base_pitch_deg, Limits limits, std::uint32_t entropy) noexcept {
     auto seed = entropy == 0 ? 0x9E3779B9u : entropy;
     const int action = rand_int(seed, 0, 2);
     const auto speed = static_cast<std::uint16_t>(rand_int(seed, 300, 500));
@@ -162,9 +156,7 @@ Pose head_pet_pose(float base_yaw_deg, float base_pitch_deg, Limits limits,
     };
 }
 
-Pose idle_pose(float current_yaw_deg, float current_pitch_deg, Limits limits,
-               std::uint32_t entropy) noexcept
-{
+Pose idle_pose(float current_yaw_deg, float current_pitch_deg, Limits limits, std::uint32_t entropy) noexcept {
     auto seed = entropy == 0 ? 0x85EBCA6Bu : entropy;
     const int action = rand_int(seed, 0, 99);
 
@@ -174,12 +166,8 @@ Pose idle_pose(float current_yaw_deg, float current_pitch_deg, Limits limits,
 
     if (action < 50) {
         // Look around: stay in the middle part of the configured range.
-        yaw = rand_float(seed,
-                         limits.yaw_min_deg * 0.4f,
-                         limits.yaw_max_deg * 0.4f);
-        pitch = rand_float(seed,
-                           limits.pitch_min_deg * 0.4f,
-                           limits.pitch_max_deg * 0.4f);
+        yaw = rand_float(seed, limits.yaw_min_deg * 0.4f, limits.yaw_max_deg * 0.4f);
+        pitch = rand_float(seed, limits.pitch_min_deg * 0.4f, limits.pitch_max_deg * 0.4f);
         speed = static_cast<std::uint16_t>(rand_int(seed, 150, 300));
     } else if (action < 80) {
         // Small glance around the current pose.
@@ -188,19 +176,13 @@ Pose idle_pose(float current_yaw_deg, float current_pitch_deg, Limits limits,
         speed = static_cast<std::uint16_t>(rand_int(seed, 120, 250));
     } else if (action < 90) {
         // Quick glance, still smaller than the full mechanical range.
-        yaw = rand_float(seed,
-                         limits.yaw_min_deg * 0.55f,
-                         limits.yaw_max_deg * 0.55f);
-        pitch = rand_float(seed,
-                           limits.pitch_min_deg * 0.5f,
-                           limits.pitch_max_deg * 0.5f);
+        yaw = rand_float(seed, limits.yaw_min_deg * 0.55f, limits.yaw_max_deg * 0.55f);
+        pitch = rand_float(seed, limits.pitch_min_deg * 0.5f, limits.pitch_max_deg * 0.5f);
         speed = static_cast<std::uint16_t>(rand_int(seed, 250, 400));
     } else {
         // Back to the centre left/right, keeping a small pitch change.
         yaw = 0.0f;
-        pitch = rand_float(seed,
-                           limits.pitch_min_deg * 0.4f,
-                           limits.pitch_max_deg * 0.4f);
+        pitch = rand_float(seed, limits.pitch_min_deg * 0.4f, limits.pitch_max_deg * 0.4f);
         speed = static_cast<std::uint16_t>(rand_int(seed, 120, 300));
     }
 
@@ -211,8 +193,7 @@ Pose idle_pose(float current_yaw_deg, float current_pitch_deg, Limits limits,
     };
 }
 
-std::array<ServoCommand, kNadenadeWobbleStepCount> nadenade_wobble_steps() noexcept
-{
+std::array<ServoCommand, kNadenadeWobbleStepCount> nadenade_wobble_steps() noexcept {
     std::array<ServoCommand, kNadenadeWobbleStepCount> steps{};
     for (int i = 0; i < kNadenadeWobbleRounds; ++i) {
         const std::size_t base = static_cast<std::size_t>(i) * 2;
@@ -220,6 +201,54 @@ std::array<ServoCommand, kNadenadeWobbleStepCount> nadenade_wobble_steps() noexc
         steps[base + 1] = ServoCommand{kNadenadeWobbleDeg, kNadenadeWobbleSpeed};
     }
     return steps;
+}
+
+namespace {
+
+constexpr DanceStep kWiggleNod[] = {
+    {-22.0f, 6.0f, 750, 320, DanceLed::Rainbow}, {22.0f, 6.0f, 750, 320, DanceLed::Rainbow},
+    {-18.0f, 14.0f, 800, 300, DanceLed::Gold},   {18.0f, 4.0f, 800, 300, DanceLed::Gold},
+    {0.0f, 16.0f, 650, 340, DanceLed::PinkCyan}, {-14.0f, 8.0f, 700, 280, DanceLed::PinkCyan},
+    {14.0f, 8.0f, 700, 280, DanceLed::Rainbow},  {-20.0f, 12.0f, 750, 300, DanceLed::Gold},
+    {20.0f, 12.0f, 750, 300, DanceLed::Rainbow}, {0.0f, 0.0f, 450, 400, DanceLed::Gold},
+};
+
+constexpr DanceStep kBobLook[] = {
+    {0.0f, 18.0f, 600, 300, DanceLed::Gold},     {0.0f, 2.0f, 700, 240, DanceLed::Gold},
+    {-8.0f, 18.0f, 650, 280, DanceLed::Rainbow}, {8.0f, 2.0f, 650, 240, DanceLed::Rainbow},
+    {0.0f, 16.0f, 700, 300, DanceLed::PinkCyan}, {-16.0f, 10.0f, 750, 320, DanceLed::PinkCyan},
+    {16.0f, 10.0f, 750, 320, DanceLed::Gold},    {0.0f, 18.0f, 650, 280, DanceLed::Rainbow},
+    {0.0f, 0.0f, 400, 420, DanceLed::Gold},
+};
+
+constexpr DanceStep kCheerSway[] = {
+    {-28.0f, 8.0f, 800, 360, DanceLed::Rainbow}, {28.0f, 10.0f, 800, 360, DanceLed::Rainbow},
+    {-20.0f, 18.0f, 750, 320, DanceLed::Gold},   {20.0f, 6.0f, 750, 320, DanceLed::Gold},
+    {0.0f, 20.0f, 600, 340, DanceLed::PinkCyan}, {-12.0f, 12.0f, 650, 280, DanceLed::PinkCyan},
+    {12.0f, 12.0f, 650, 280, DanceLed::Rainbow}, {-24.0f, 8.0f, 800, 320, DanceLed::Gold},
+    {0.0f, 0.0f, 400, 420, DanceLed::Rainbow},
+};
+
+constexpr DanceView kDances[kHappyDanceCount] = {
+    {"wiggle-nod", kWiggleNod, sizeof(kWiggleNod) / sizeof(kWiggleNod[0]), 0},
+    {"bob-look", kBobLook, sizeof(kBobLook) / sizeof(kBobLook[0]), 0},
+    {"cheer-sway", kCheerSway, sizeof(kCheerSway) / sizeof(kCheerSway[0]), 0},
+};
+
+static_assert(kDances[0].count >= 3);
+static_assert(kDances[1].count >= 3);
+static_assert(kDances[2].count >= 3);
+
+} // namespace
+
+DanceView happy_dance(std::uint32_t entropy) noexcept {
+    DanceView dance = kDances[entropy % kHappyDanceCount];
+    std::uint32_t total = 0;
+    for (std::size_t i = 0; i < dance.count; ++i) {
+        total += dance.steps[i].hold_ms;
+    }
+    dance.total_ms = total;
+    return dance;
 }
 
 } // namespace stackchan::groki_motion

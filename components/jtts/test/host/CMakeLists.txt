@@ -13,7 +13,7 @@ set(JTTS_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../..)
 set(EXPECTED_INC ${JTTS_ROOT}/../tl_expected/expected/include)
 set(HTS_ROOT ${JTTS_ROOT}/../hts_engine)
 
-# hts_engine (vendored, float 化済) — C ソース
+# hts_engine (vendored, already converted to float) — C sources
 file(GLOB HTS_SRCS ${HTS_ROOT}/lib/*.c)
 add_library(hts_engine STATIC ${HTS_SRCS})
 target_include_directories(hts_engine PUBLIC ${HTS_ROOT}/include PRIVATE ${HTS_ROOT}/lib)
@@ -52,7 +52,7 @@ add_executable(jtts_test_vowels test_vowels.cpp wav_writer.cpp)
 target_link_libraries(jtts_test_vowels PRIVATE jtts)
 target_compile_options(jtts_test_vowels PRIVATE -Wall -Wextra)
 
-# 単位連結 (PSOLA) エンジン: ブートストラップ単位の生成と検証。
+# Unit-selection (PSOLA) engine: generate and check the bootstrap units.
 add_executable(jtts_gen_units gen_units.cpp wav_writer.cpp)
 target_link_libraries(jtts_gen_units PRIVATE jtts)
 target_include_directories(jtts_gen_units PRIVATE ${JTTS_ROOT}/src)
@@ -72,7 +72,7 @@ add_executable(jtts_test_adpcm test_adpcm.cpp wav_writer.cpp)
 target_link_libraries(jtts_test_adpcm PRIVATE jtts)
 target_compile_options(jtts_test_adpcm PRIVATE -Wall -Wextra)
 
-# HMM エンジン: ラベル生成ダンプ + かな→WAV デモ
+# HMM engine: dump generated labels, and a kana-to-WAV demo
 add_executable(jtts_hmm_demo hmm_demo.cpp wav_writer.cpp)
 target_link_libraries(jtts_hmm_demo PRIVATE jtts)
 target_include_directories(jtts_hmm_demo PRIVATE ${JTTS_ROOT}/src)

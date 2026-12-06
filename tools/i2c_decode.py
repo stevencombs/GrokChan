@@ -2,28 +2,27 @@
 # SPDX-FileCopyrightText: 2026 Kenta IDA <fuga@fugafuga.org>
 # SPDX-License-Identifier: BSL-1.0
 """
-Saleae Logic 2 の I2C analyzer CSV を読んで、生のイベント列
-(start/address/data/stop) を「論理的なレジスタ アクセス 1 件 = 1 行」に
-たたみ込むツール。
+Read a Saleae Logic 2 I2C-analyzer CSV and fold the raw event stream
+(start/address/data/stop) so one logical register access is one line.
 
-Logic 2 の CSV は START / Repeated-START / ADDRESS(R/W) / DATA / STOP の
-時系列イベント。1 つの STOP までを 1 トランザクションとし、その中の
-セグメント (1 つの START から次の START or STOP まで) を解析して
+A Logic 2 CSV is a timeline of START, repeated START, ADDRESS (R/W), DATA,
+and STOP. Everything up to one STOP is one transaction. Segments inside it
+(from one START to the next START or STOP) are classified as:
 
-  ・WRITE のみ (1 segment, addr=W, data ≥ 1 byte)
-      → register pointer + 値 0..N の書込
-  ・WRITE + Repeated-START + READ (2 segments)
-      → register pointer 設定 → 連続読出 (auto-increment)
-  ・ADDRESS のみ (data 0 byte)
-      → probe / ping
+  - WRITE only (1 segment, addr=W, at least 1 data byte)
+      -> register pointer plus 0..N value bytes written
+  - WRITE + repeated START + READ (2 segments)
+      -> set the register pointer, then a burst read (auto-increment)
+  - ADDRESS only (0 data bytes)
+      -> probe / ping
 
-を判定して 1 行出力する。
+and printed as one line.
 
 Usage:
     python tools/i2c_decode.py i2c.csv
-    python tools/i2c_decode.py i2c.csv --addr 0x34          # 特定アドレスのみ
-    python tools/i2c_decode.py i2c.csv --from 1.0 --to 2.0  # 時間範囲フィルタ
-    python tools/i2c_decode.py i2c.csv --no-names           # チップ名付与 OFF
+    python tools/i2c_decode.py i2c.csv --addr 0x34          # one address only
+    python tools/i2c_decode.py i2c.csv --from 1.0 --to 2.0  # time-range filter
+    python tools/i2c_decode.py i2c.csv --no-names           # do not add chip names
 """
 
 from __future__ import annotations
@@ -33,8 +32,8 @@ import csv
 import sys
 from dataclasses import dataclass, field
 
-# 内蔵 デバイス名表。stackchan-idf の対象ボード上で見える代表的なアドレスのみ。
-# 不明アドレスは「?」表示。
+# Built-in device names. Only the addresses that show up on the boards this
+# firmware targets. An unknown address is shown as "?".
 KNOWN_DEVICES: dict[int, str] = {
     0x34: "AXP2101",
     0x38: "FT6336U",  # CoreS3 touch (alt 0x48)

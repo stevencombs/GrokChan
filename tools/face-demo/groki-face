@@ -83,25 +83,25 @@ red() {
 }
 
 usage() {
-    print -u2 "用法："
-    print -u2 "  groki-face <表情名>"
+    print -u2 "Usage:"
+    print -u2 "  groki-face <expression>"
     print -u2 "  groki-face"
-    print -u2 "  groki-face play <段名>"
-    print -u2 "  groki-face balloon \"<文字>\" [hold_ms]"
+    print -u2 "  groki-face play <segment>"
+    print -u2 "  groki-face balloon \"<text>\" [hold_ms]"
 }
 
 print_keymap() {
-    print "按键表："
+    print "Keys:"
     print "  1  neutral      2  happy        3  sad          4  angry"
     print "  5  doubt        6  sleepy       7  listening    8  thinking"
     print "  9  excited      0  curious      c  confused     s  surprised"
     print "  d  dizzy        a  affection    b  bored        i  idle"
-    print "  q  退出"
-    print "气泡请用：groki-face balloon \"<文字>\" [hold_ms]"
+    print "  q  quit"
+    print "Balloon: groki-face balloon \"<text>\" [hold_ms]"
 }
 
 print_expressions() {
-    print -u2 "可用表情：${(j: :)EXPRESSIONS}"
+    print -u2 "Expressions: ${(j: :)EXPRESSIONS}"
 }
 
 is_expression() {
@@ -243,22 +243,22 @@ probe() {
         200)
             fw=$(json_get firmware "$body")
             ip=$(json_get ip "$body")
-            print "已连接 ${GROKI_HOST}  ip=${ip:-?}  firmware=${fw:-?}"
+            print "Connected ${GROKI_HOST}  ip=${ip:-?}  firmware=${fw:-?}"
             ;;
         401)
-            print -u2 "token 错误：服务器返回 401，请检查 GROKI_TOKEN"
+            print -u2 "Bad token: the server returned 401. Check GROKI_TOKEN"
             exit 1
             ;;
         404)
-            print -u2 "未配置 token：服务器返回 404，设备尚未设置 MCP token"
+            print -u2 "No token configured: the server returned 404. The device has no MCP token yet"
             exit 1
             ;;
         000)
-            print -u2 "无法连接：${GROKI_HOST}"
+            print -u2 "Cannot connect: ${GROKI_HOST}"
             exit 1
             ;;
         *)
-            print -u2 "连通检查失败：HTTP ${code}"
+            print -u2 "Connection check failed: HTTP ${code}"
             exit 1
             ;;
     esac
@@ -269,7 +269,7 @@ expr_set() {
     local code
     code=$(http_code POST /mcp/expression "$name")
     if [[ $code != 200 ]]; then
-        red "表情 ${name} 请求失败（HTTP ${code}）"
+        red "Expression ${name} failed (HTTP ${code})"
         return 1
     fi
     return 0
@@ -283,7 +283,7 @@ balloon_send() {
     local code
     code=$(http_code POST "$endpoint" "$text")
     if [[ $code != 200 ]]; then
-        red "气泡请求失败（HTTP ${code}）"
+        red "Balloon request failed (HTTP ${code})"
         return 1
     fi
     return 0
@@ -292,15 +292,15 @@ balloon_send() {
 play_segment() {
     local name=$1
     if (( ${+GROKI_SEGMENTS[$name]} == 0 )); then
-        print -u2 "未知段名：${name}"
-        print -u2 "可用段：${(k)GROKI_SEGMENTS}"
+        print -u2 "Unknown segment: ${name}"
+        print -u2 "Segments: ${(k)GROKI_SEGMENTS}"
         exit 1
     fi
     local spec expr sec
     while read -r expr sec; do
         [[ -z $expr ]] && continue
         if ! is_expression "$expr"; then
-            red "段 ${name} 含未知表情：${expr}"
+            red "Segment ${name} has an unknown expression: ${expr}"
             continue
         fi
         if [[ -n ${sec:-} && $sec != 0 ]]; then
@@ -341,7 +341,7 @@ interactive() {
 load_env_file
 
 if [[ -z ${GROKI_TOKEN:-} ]]; then
-    print -u2 "未设置 GROKI_TOKEN。请 export GROKI_TOKEN，或写入 ~/.config/groki/env："
+    print -u2 "GROKI_TOKEN is not set. export GROKI_TOKEN, or write ~/.config/groki/env:"
     print -u2 "  GROKI_TOKEN=<MCP_TOKEN>"
     exit 1
 fi
@@ -350,28 +350,28 @@ cmd=${1:-}
 
 if [[ $cmd == play ]]; then
     if [[ -z ${2:-} ]]; then
-        print -u2 "缺少段名"
+        print -u2 "Missing segment name"
         usage
         exit 1
     fi
     if (( ${+GROKI_SEGMENTS[$2]} == 0 )); then
-        print -u2 "未知段名：$2"
-        print -u2 "可用段：${(k)GROKI_SEGMENTS}"
+        print -u2 "Unknown segment: $2"
+        print -u2 "Segments: ${(k)GROKI_SEGMENTS}"
         exit 1
     fi
 elif [[ $cmd == balloon ]]; then
     if [[ -z ${2:-} ]]; then
-        print -u2 "缺少气泡文字"
+        print -u2 "Missing balloon text"
         usage
         exit 1
     fi
     if [[ -n ${3:-} && ! $3 =~ '^[0-9]+$' ]]; then
-        print -u2 "hold_ms 必须是非负整数：$3"
+        print -u2 "hold_ms must be a non-negative integer: $3"
         exit 1
     fi
 elif [[ -n $cmd ]]; then
     if ! is_expression "$cmd"; then
-        print -u2 "未知表情：${cmd}"
+        print -u2 "Unknown expression: ${cmd}"
         print_expressions
         exit 1
     fi
@@ -379,12 +379,12 @@ fi
 
 if [[ -z ${GROKI_HOST:-} ]]; then
     if ! command -v dns-sd >/dev/null 2>&1; then
-        print -u2 "未设置 GROKI_HOST，且找不到 dns-sd，无法自动发现。"
-        print -u2 "请 export GROKI_HOST=stackchan-XXXXXX.local"
+        print -u2 "GROKI_HOST is not set, and dns-sd was not found, so discovery cannot run."
+        print -u2 "export GROKI_HOST=stackchan-XXXXXX.local"
         exit 1
     fi
     if ! GROKI_HOST=$(discover_host); then
-        print -u2 "无法发现设备。请设置 GROKI_HOST（例如 stackchan-XXXXXX.local）"
+        print -u2 "Could not discover the device. Set GROKI_HOST (for example stackchan-XXXXXX.local)"
         exit 1
     fi
 fi

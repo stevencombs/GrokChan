@@ -19,10 +19,10 @@ namespace stackchan::app::voice_db {
 namespace {
 
 constexpr const char* kTag = "voice-db";
-constexpr const char* kPart = "storage";  // avatar_vm と同じ専用 NVS パーティション
+constexpr const char* kPart = "storage";  // dedicated NVS partition, shared with avatar_vm
 constexpr const char* kNs = "jvox";
 constexpr const char* kKey = "db";
-// NVS blob の実装上限 (508,000 B) にマージンを持たせた受け入れ上限。
+// Accept cap, with margin under the NVS blob implementation limit (508,000 B).
 constexpr std::size_t kMaxStoredBytes = 480 * 1024;
 
 struct FreeDeleter {
@@ -34,15 +34,15 @@ PsramBuf psram_alloc(std::size_t n) {
     return PsramBuf(static_cast<std::uint8_t*>(heap_caps_malloc(n, MALLOC_CAP_SPIRAM)));
 }
 
-// jtts に渡している展開済み blob。差し替え時は旧世代を 1 つ残す
-// (合成中タスクが旧 blob の PCM を読んでいる可能性があるため —
-// Db ビュー自体は jtts 内で shared_ptr 差し替え)。
+// Expanded blob currently handed to jtts. On replace, keep one previous
+// generation (a task mid-synthesis may still be reading its PCM — the Db
+// view itself is swapped with a shared_ptr inside jtts).
 PsramBuf g_active;
 std::size_t g_active_size = 0;
 PsramBuf g_retired;
 
-// "storage" パーティションの NVS を使えるようにする。avatar_vm 側が先に
-// 初期化していても、こちらが先でもよいように、init 失敗時は open を試す。
+// Make NVS on the "storage" partition usable. Either side may init first
+// (avatar_vm or us); if init fails, try open and decide from that.
 bool ensure_partition() {
     static bool inited = false;
     if (inited) return true;
@@ -55,40 +55,40 @@ bool ensure_partition() {
     esp_err_t err = nvs_flash_init_partition_ptr(part);
     if (err != ESP_OK && err != ESP_ERR_NVS_NO_FREE_PAGES &&
         err != ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        // 既に初期化済み等 — open できるかで最終判断する。
-        ESP_LOGD(kTag, "nvs init on \"%s\": %s (open で確認)", kPart, esp_err_to_name(err));
+        // Already initialised, or similar — open is the final check.
+        ESP_LOGD(kTag, "nvs init on \"%s\": %s (will confirm with open)", kPart, esp_err_to_name(err));
     }
     inited = true;
     return true;
 }
 
-// 生 (codec=0) blob を PSRAM に用意する。ADPCM ならここで展開。
-// 成功で raw のサイズ、失敗 0。
+// Place a raw (codec=0) blob in PSRAM. ADPCM is decoded here.
+// Returns the raw size on success, 0 on failure.
 std::size_t prepare_raw(std::span<const std::uint8_t> data, PsramBuf& out) {
     if (jtts::jvox::is_adpcm(data)) {
         const std::size_t n = jtts::jvox::decoded_size(data);
         if (n == 0) return 0;
         out = psram_alloc(n);
         if (!out) {
-            ESP_LOGW(kTag, "PSRAM %u B 確保失敗 (no-PSRAM ボード?)", static_cast<unsigned>(n));
+            ESP_LOGW(kTag, "PSRAM alloc of %u B failed (board without PSRAM?)", static_cast<unsigned>(n));
             return 0;
         }
         if (!jtts::jvox::decode_adpcm(data, {out.get(), n})) return 0;
         return n;
     }
-    // 生形式: そのままコピー (blob の寿命をこちらで持つ)。
+    // Raw format: copy as-is (we own the blob's lifetime).
     out = psram_alloc(data.size());
     if (!out) return 0;
     std::memcpy(out.get(), data.data(), data.size());
     return data.size();
 }
 
-// 展開済み blob を jtts に登録して active に据える。
+// Register the expanded blob with jtts and make it the active one.
 const char* activate(PsramBuf&& raw, std::size_t size) {
     if (!jtts::set_voice_db({raw.get(), size})) {
         return "jvox parse failed";
     }
-    g_retired = std::move(g_active);  // 旧世代を 1 つだけ保持
+    g_retired = std::move(g_active);  // keep exactly one previous generation
     g_active = std::move(raw);
     g_active_size = size;
     return nullptr;
@@ -109,7 +109,7 @@ std::uint16_t init() {
     PsramBuf packed = psram_alloc(stored);
     if (!packed) {
         nvs_close(h);
-        ESP_LOGW(kTag, "PSRAM 不足で音声 DB をロードできません (%u B)",
+        ESP_LOGW(kTag, "not enough PSRAM to load the voice DB (%u B)",
                  static_cast<unsigned>(stored));
         return 0;
     }
@@ -122,7 +122,7 @@ std::uint16_t init() {
     PsramBuf raw;
     const std::size_t n = prepare_raw({packed.get(), stored}, raw);
     if (n == 0 || activate(std::move(raw), n) != nullptr) {
-        ESP_LOGW(kTag, "保存済み音声 DB の展開/パースに失敗 (%u B)",
+        ESP_LOGW(kTag, "failed to expand or parse the stored voice DB (%u B)",
                  static_cast<unsigned>(stored));
         return 0;
     }
@@ -137,7 +137,7 @@ const char* store(std::span<const std::uint8_t> data) {
     if (data.size() > kMaxStoredBytes) return "voice DB too large (max 480 KiB stored)";
     if (!ensure_partition()) return "no storage partition";
 
-    // 先に検証 (展開 + パース) — 壊れた blob を NVS に書かない。
+    // Validate first (expand + parse) so a corrupt blob is never written to NVS.
     PsramBuf raw;
     const std::size_t n = prepare_raw(data, raw);
     if (n == 0) return "jvox decode failed (bad blob or no PSRAM)";

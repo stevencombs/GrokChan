@@ -66,8 +66,9 @@ struct Mora {
     Consonant c = Consonant::None;
     Vowel v = Vowel::None;
     bool palatalized = false;
-    // 東京式の無声化: /i/ /u/ が無声子音の間 (もしくは無声子音+文末) で
-    // 声帯振動を止める。apply_devoicing() で立つ。
+    // Tokyo-style devoicing: /i/ and /u/ stop vocal-fold vibration between
+    // voiceless consonants (or after a voiceless consonant at the end of the
+    // utterance). Set by apply_devoicing().
     bool devoiced = false;
 };
 

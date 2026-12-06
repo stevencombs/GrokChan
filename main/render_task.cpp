@@ -14,6 +14,7 @@
 
 #include "aora_face.hpp"
 #include "avatar/avatar.hpp"
+#include "framed_face.hpp"
 #include "avatar/canvas.hpp"
 #include "avatar/canvas_m5gfx.hpp"
 #include "face_config.hpp"
@@ -37,31 +38,31 @@ using avatar::RichCanvas;
 // silent. Drawn in the top-left corner — on touch boards the same corner is
 // the tap zone (device_ui::handle_tap) that toggles the flag, so the badge
 // doubles as the "tap here to unmute" affordance.
-// Small battery glyph just left of the top-right settings corner, so a
-// tap on the corner still opens settings and a tap on the top-left still
-// mutes. The number uses the built-in font, not the large caption font.
-void draw_battery(RichCanvas& canvas, int pct)
-{
+// Battery glyph on the same row as the awake dot. `margin` is the gap
+// from the right screen edge to the nub, matching the dot's gap from the
+// left edge. The percent uses the built-in font, not the large caption font.
+void draw_battery_at(RichCanvas& canvas, int pct, int x, int y) {
     constexpr int body_w = 24;
     constexpr int body_h = 12;
     constexpr int nub_w = 3;
-    const int right = canvas.width() - 64 - 4;
-    const int x = right - body_w - nub_w;
-    const int y = 8;
     const std::uint16_t outline = canvas.color565(235, 235, 235);
     const std::uint16_t empty = canvas.color565(16, 16, 16);
     std::uint16_t fill = canvas.color565(80, 220, 120);
     int shown = pct;
-    if (shown > 100) shown = 100;
-    if (shown < 20) fill = canvas.color565(230, 80, 80);
-    else if (shown < 40) fill = canvas.color565(235, 200, 90);
+    if (shown > 100)
+        shown = 100;
+    if (shown < 20)
+        fill = canvas.color565(230, 80, 80);
+    else if (shown < 40)
+        fill = canvas.color565(235, 200, 90);
 
     canvas.fillRoundRect(x, y, body_w, body_h, 2, empty);
     canvas.drawRoundRect(x, y, body_w, body_h, 2, outline);
     canvas.fillRect(x + body_w, y + 3, nub_w, body_h - 6, outline);
     if (shown > 0) {
         int w = (body_w - 4) * shown / 100;
-        if (w < 1) w = 1;
+        if (w < 1)
+            w = 1;
         canvas.fillRect(x + 2, y + 2, w, body_h - 4, fill);
     }
     if (pct >= 0) {
@@ -73,6 +74,23 @@ void draw_battery(RichCanvas& canvas, int pct)
         canvas.setTextDatum(lgfx::textdatum_t::middle_right);
         canvas.drawString(buf, x - 3, y + body_h / 2);
     }
+}
+
+void draw_battery(RichCanvas& canvas, int pct, int margin) {
+    constexpr int body_w = 24;
+    constexpr int nub_w = 3;
+    const int x = canvas.width() - margin - body_w - nub_w;
+    draw_battery_at(canvas, pct, x, 8);
+}
+
+// Solid red awake dot. Diameter matches the battery body so the centres
+// share the battery's row. Left edge sits `margin` px in from the screen.
+void draw_awake_dot(RichCanvas& canvas, int margin) {
+    constexpr int d = 12;
+    const int r = d / 2;
+    const int cx = margin + r;
+    const int cy = 8 + r;
+    canvas.fillCircle(cx, cy, r, canvas.color565(220, 32, 32));
 }
 
 void draw_mute_badge(RichCanvas& canvas, int x, int y) {
@@ -152,6 +170,7 @@ void render_task_entry(void* arg) {
     bool balloon_pending = false;
     bool ui_was_active = false;
     bool last_muted = false;
+    bool last_awake_icon = false;
 
     for (;;) {
         const std::uint32_t now_ms = static_cast<std::uint32_t>(esp_timer_get_time() / 1000);
@@ -219,19 +238,29 @@ void render_task_entry(void* arg) {
             last_muted = muted_now;
             avatar.request_full_repaint();
         }
+        const std::uint32_t awake_until = state->conv.awake_until_ms.load(std::memory_order_relaxed);
+        const bool awake_icon = awake_until != 0 && static_cast<std::int32_t>(awake_until - now_ms) > 0;
+        if (awake_icon != last_awake_icon) {
+            last_awake_icon = awake_icon;
+            avatar.request_full_repaint();
+        }
 
-        // Mood falls back automatically (the resting state is the idle face): the mood written by
-        // BtnB / shaking / MCP / the LLM persists, so a leftover test value would hold the face forever.
-        // After 45 s without a new write it falls back to Neutral; during a conversation the LLM keeps
-        // changing the mood, which refreshes the timestamp. Idle decay (bored after 2 min, sleepy after
-        // 5 min) takes over after the fallback as usual.
+        // Mood falls back automatically. The framed face holds a requested
+        // look for a few seconds. Other panels keep the longer avatar hold.
+        const bool framed = canvas_w == 320 && canvas_h == 240 && !args.circular_display;
         std::int32_t mood = args.state->face.expression.load(std::memory_order_relaxed);
         static std::uint32_t mood_set_ms = 0;
-        constexpr std::uint32_t kMoodAutoClearMs = 45'000;
+        const std::uint32_t mood_hold_ms = framed ? framed_face::kExpressionHoldMs : 45'000;
         if (mood != last_mood) {
             mood_set_ms = now_ms;
-        } else if (mood != 0 && now_ms - mood_set_ms >= kMoodAutoClearMs) {
+#if CONFIG_GROKCHAN_DIAG
+            ESP_LOGI(kTag, "expression %d -> %d (hold %u ms)", last_mood, mood, static_cast<unsigned>(mood_hold_ms));
+#endif
+        } else if (mood != 0 && now_ms - mood_set_ms >= mood_hold_ms) {
             args.state->face.expression.store(0, std::memory_order_relaxed);
+#if CONFIG_GROKCHAN_DIAG
+            ESP_LOGI(kTag, "expression %d hold ended, back to neutral", mood);
+#endif
             mood = 0;
         }
         if (mood != last_mood) {
@@ -258,7 +287,8 @@ void render_task_entry(void* arg) {
             }
         }
         const std::uint32_t activity_seq = args.state->face.activity_seq.load(std::memory_order_relaxed);
-        if (activity_seq != last_activity_seq) {
+        const bool activity_edge = activity_seq != last_activity_seq;
+        if (activity_edge) {
             last_activity_seq = activity_seq;
             avatar.note_activity();
         }
@@ -281,31 +311,81 @@ void render_task_entry(void* arg) {
             last_balloon_version = balloon_version;
         }
 
-        // Grok (Avatar VM) is the only face.
-        {
-            // aora eye rings: build this frame's eye shape from the expression weights after the previous
-            // tick (one frame late, not visible); the VM reads them through the Var::RingBase range.
+        // CoreS3 320×240 gets the retro bezel face. Other panels keep the
+        // avatar VM. The PSRAM framebuffer is cleared every frame, so the
+        // bezel is painted again with the visor; one sprite push, no flicker.
+        const bool talking = static_cast<avatar::VoiceState>(voice) == avatar::VoiceState::Speaking;
+        bool dance_happy = false;
+        if ((overlay_cmd & app::SharedState::kOverlayValidBit) != 0) {
+            const auto expr = static_cast<avatar::Expression>((overlay_cmd >> 15) & 0xFF);
+            dance_happy = expr == avatar::Expression::Happy;
+        }
+        framed_face::Mood face_mood = framed_face::mood_from_expression(mood);
+        if (face_mood == framed_face::Mood::None && dance_happy) {
+            face_mood = framed_face::Mood::Happy;
+        }
+        static framed_face::Clock face_clock;
+        const auto pose = face_clock.update(now_ms, mouth_open, talking, face_mood, activity_edge);
+
+        // The bezel does not change with the mouth. Paint it when the HUD
+        // changes and otherwise redraw only the visor, so syllables can
+        // show up at about 30 fps. begin_frame() would clear the sprite.
+        static bool bezel_ready = false;
+        static int last_hud_bat = -2;
+        static bool last_hud_awake = false;
+        static bool last_hud_mute = false;
+        const int hud_bat = state->battery.pct.load(std::memory_order_relaxed);
+        const bool hud_awake = awake_icon;
+        const bool hud_mute = state->speaker.muted.load(std::memory_order_relaxed);
+        const bool hud_dirty =
+            !bezel_ready || hud_bat != last_hud_bat || hud_awake != last_hud_awake || hud_mute != last_hud_mute;
+        if (framed) {
+            if (hud_dirty) {
+                canvas.begin_frame(canvas.color565(0, 0, 0));
+                framed_face::draw(canvas, pose, true);
+                bezel_ready = true;
+                last_hud_bat = hud_bat;
+                last_hud_awake = hud_awake;
+                last_hud_mute = hud_mute;
+            } else {
+                framed_face::draw_visor(canvas, pose);
+            }
+        } else {
             static float ring_buf[aora::kOutFloats];
             aora::compose(avatar.draw_context(), now_ms, ring_buf);
             avatar.set_eye_ring_buffer(ring_buf);
-            // avatar.tick() opens the frame (begin_frame) and draws the face;
-            // overlays compose into the same frame; end_frame() presents.
             avatar.tick(now_ms, canvas);
         }
 
-        // Battery level sits on the face. pct stays -1 until the boot sample.
         const int bat_pct = state->battery.pct.load(std::memory_order_relaxed);
         const bool gauge_shown = bat_pct >= 0;
-        if (gauge_shown) {
-            draw_battery(canvas, bat_pct);
-        }
-
-        // Mute badge, below the battery gauge when both are up. Round
-        // panels (StopWatch) inset it to the inscribed square so it stays
-        // on the visible circle.
-        if (state->speaker.muted.load(std::memory_order_relaxed)) {
-            const int inset = args.circular_display ? static_cast<int>(canvas_w * (1.0f - 0.70710678f) * 0.5f) + 4 : 6;
-            draw_mute_badge(canvas, inset, inset);
+        const bool muted = state->speaker.muted.load(std::memory_order_relaxed);
+        if (framed) {
+            if (gauge_shown) {
+                draw_battery_at(canvas, bat_pct, 261, 16);
+            }
+            if (awake_icon) {
+                canvas.fillCircle(28, 22, 6, canvas.color565(181, 30, 24));
+            }
+            // Bottom tan band, below the black lip (ends at y=204) and
+            // inside the r=20 corner, so the badge stays on the bezel.
+            if (muted) {
+                draw_mute_badge(canvas, 36, 210);
+            }
+        } else {
+            const int hud_margin =
+                args.circular_display ? static_cast<int>(canvas_w * (1.0f - 0.70710678f) * 0.5f) + 4 : 8;
+            if (gauge_shown) {
+                draw_battery(canvas, bat_pct, hud_margin);
+            }
+            if (awake_icon) {
+                draw_awake_dot(canvas, hud_margin);
+            }
+            if (muted) {
+                const int inset =
+                    args.circular_display ? static_cast<int>(canvas_w * (1.0f - 0.70710678f) * 0.5f) + 4 : 6;
+                draw_mute_badge(canvas, inset, inset);
+            }
         }
 
         canvas.end_frame();
@@ -320,12 +400,16 @@ void render_task_entry(void* arg) {
         // starves IDLE1 when another core-1 task is also busy: task_wdt then
         // barks every 5 s. Keep a 20 ms floor so IDLE always feeds the dog.
         {
-            constexpr TickType_t kRestFloor = pdMS_TO_TICKS(20);
+            // Visor-only frames are small. A 4 ms floor still yields to IDLE
+            // and leaves room for a 33 ms period. The 20 ms floor stays for
+            // the full-face path, which used to overrun and starve the idle task.
+            const TickType_t rest_floor = framed ? pdMS_TO_TICKS(4) : pdMS_TO_TICKS(20);
+            const std::uint32_t target_ms = framed ? 33u : kTargetFrameMs;
             const std::uint32_t frame_end = static_cast<std::uint32_t>(esp_timer_get_time() / 1000);
             const std::uint32_t spent = frame_end - now_ms;
-            TickType_t rest = spent >= kTargetFrameMs ? kRestFloor : pdMS_TO_TICKS(kTargetFrameMs - spent);
-            if (rest < kRestFloor) {
-                rest = kRestFloor;
+            TickType_t rest = spent >= target_ms ? rest_floor : pdMS_TO_TICKS(target_ms - spent);
+            if (rest < rest_floor) {
+                rest = rest_floor;
             }
             vTaskDelay(rest);
 

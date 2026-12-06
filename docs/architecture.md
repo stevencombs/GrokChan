@@ -1,11 +1,11 @@
-English · [中文](architecture.zh-CN.md)
+English · [Chinese](architecture.zh-CN.md)
 
 # Groki Bot architecture and communication
 
 Groki Bot has three layers. Each one is optional on top of the one before it:
 
-1. **Firmware** on the robot (M5Stack CoreS3 with a Stack-chan base). On its own it talks to OpenAI Realtime or Gemini Live with your API key.
-2. **Gateway** on your computer ([gateway/](../gateway/README.md)). The robot sends its microphone audio to the gateway instead; the gateway runs Gemini Live with a "Hi Grok" wake word and exposes an MCP server for Claude and other MCP clients.
+1. **Firmware** on the robot (M5Stack CoreS3 with a Stack-chan base). On its own it talks to OpenAI Realtime, Gemini Live, or xAI speech with your API key. The xAI path wakes on "Retro Bot" or a face tap: a short beep, an upper-left icon, and no spoken hello.
+2. **Gateway** on your computer ([gateway/](../gateway/README.md)). The robot sends its microphone audio to the gateway instead; the gateway runs Gemini Live with its own "Hi Grok" keyword and exposes an MCP server for Claude and other MCP clients.
 3. **Grok Bot hand-off**. The gateway can pass tasks to an agent in the Grok Bot app through a small local forwarding service, and read the agent's replies aloud through the robot.
 
 ```mermaid
@@ -65,7 +65,7 @@ The same picture as text:
 | Hardware | CoreS3 + Stack-chan base (or another supported board), USB-C cable | Plus a computer on the same Wi-Fi (macOS tested; Linux for voice) | Same computer |
 | Software | Desktop Chrome or Edge for the web flasher and BLE settings page | [uv](https://docs.astral.sh/uv/), Git, libopus; optional wake word model (about 33 MB) | Grok Bot app, signed in; `gbot` CLI from [grok-bot-cli](https://github.com/ScriptedAlchemy/grok-bot-cli) (`npm install --global grok-bot-cli`; needs a recent Node.js) |
 | Keys | OpenAI or Gemini API key, stored in the robot's NVS | Gemini API key in `gateway/.env`; optional shared `STACKCHAN_TOKEN` | None extra: `gbot` uses the app session; nothing Grok-related is stored by the gateway |
-| Turn it on | Settings page, tab "对话" (Conversation): provider and key | Provider "XiaoZhi 服务器", URL `ws://<LAN IP>:8765` | `STACKCHAN_TOOL_BOT=<agent name>` in `gateway/.env`, run `uv run stackchan-gbot-proxy` |
+| Turn it on | Settings page, Conversation tab: provider and key | Provider "XiaoZhi server", URL `ws://<LAN IP>:8765` | `STACKCHAN_TOOL_BOT=<agent name>` in `gateway/.env`, run `uv run stackchan-gbot-proxy` |
 | Setup steps | [README, path 1](voice-backends.md#path-1-firmware-only) | [gateway/README.md](../gateway/README.md) | [gateway README, Grok Bot hand-off](../gateway/README.md#optional-grok-bot-hand-off) |
 
 ## 1. Firmware on its own
@@ -76,7 +76,7 @@ The firmware also has its own token-protected HTTP API (`/mcp/state`, `/mcp/expr
 
 ## 2. Robot and gateway
 
-**Connection.** In the settings page the provider is set to "XiaoZhi 服务器" and the URL to `ws://<computer LAN IP>:8765`. The robot opens a WebSocket with these headers:
+**Connection.** In the settings page the provider is set to "XiaoZhi server" and the URL to `ws://<computer LAN IP>:8765`. The robot opens a WebSocket with these headers:
 
 | Header | Value |
 |---|---|

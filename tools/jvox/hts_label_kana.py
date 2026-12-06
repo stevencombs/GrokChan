@@ -1,16 +1,18 @@
 # SPDX-FileCopyrightText: 2026 Kenta IDA <fuga@fugafuga.org>
 # SPDX-License-Identifier: BSL-1.0
-"""かな入力のみから HTS full-context ラベルを生成する (辞書・アクセント推定なし)。
+"""Build HTS full-context labels from kana only (no dictionary, no accent guess).
 
-実機 (ESP32-S3) に hts_engine を載せる場合に到達できる品質上限を
-ホスト上で検証するためのリファレンス実装。前提:
-  - 形態素解析なし → 品詞系フィールド (B/C/D/E の大半) は xx
-  - アクセント推定なし → 全アクセント句を平板型 (type 0) とする
-  - アクセント句境界は読点 (、。) のみ = 呼気段落 1 つ = アクセント句 1 つ
-    (オプションで「'」によるアクセント核指定と「/」による句切り指定に対応)
+Reference implementation for checking, on the host, the quality ceiling of
+running hts_engine on the device (ESP32-S3). Assumptions:
+  - no morphological analysis, so most part-of-speech fields (B/C/D/E) are xx
+  - no accent estimation, so every accent phrase is flat (type 0)
+  - an accent-phrase boundary is only a Japanese comma or full stop, so one
+    breath group is one accent phrase (optional: ' marks the accent nucleus
+    and / marks a phrase break)
 
-音素列は pyopenjtalk.g2p(かな) で得る (ひらがな入力なら辞書に依存しない
-決定的変換で、実機の parse_kana + apply_devoicing と同等)。
+The phoneme string comes from pyopenjtalk.g2p on kana. Hiragana input does not
+need the dictionary; the conversion is deterministic and matches the device's
+parse_kana plus apply_devoicing.
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ import re
 from dataclasses import dataclass, field
 
 VOWELS = {"a", "i", "u", "e", "o", "A", "I", "U", "E", "O"}
-MORA_SOLO = {"N", "cl"}  # 撥音・促音は単独で 1 モーラ
+MORA_SOLO = {"N", "cl"}  # moraic nasal and geminate each count as one mora
 
 
 @dataclass
@@ -30,7 +32,7 @@ class Mora:
 @dataclass
 class AccentPhrase:
     morae: list[Mora] = field(default_factory=list)
-    accent: int = 0  # 0 = 平板
+    accent: int = 0  # 0 = flat
     interrogative: bool = False
 
 

@@ -1,30 +1,27 @@
 # remote-flasher WebSocket protocol
 
-ホスト サーバー (`server/server.ts`) と ブラウザ クライアント
-(WebSerial + esptool-js を担当する別エージェントの SPA) が話す プロトコル。
+The protocol spoken by the host server (`server/server.ts`) and the browser client (a separate agent's SPA that owns WebSerial and esptool-js).
 
-WS URL: `ws://<host>:<port>/ws` (デフォルト `8765`)。
+WebSocket URL: `ws://<host>:<port>/ws` (default port `8765`).
 
-接続は **常に 1 つだけ**。2 つ目が来たら、サーバーは既存接続に
-`{"type":"superseded"}` を送ってから close、その後に新接続を採用する。
+There is **always exactly one** connection. When a second arrives, the server sends `{"type":"superseded"}` to the existing connection, closes it, and then adopts the new one.
 
-両端ともテキスト フレーム = JSON、バイナリ フレーム = 生バイト列、
-で使い分ける。
+Both ends use text frames for JSON and binary frames for raw bytes.
 
-## フレーム フォーマット概要
+## Frame overview
 
-| 方向 | フレーム | 用途 |
+| Direction | Frame | Use |
 |---|---|---|
-| host → browser | text JSON `flash_request` | これから N セクション書き込む宣言 |
-| host → browser | binary | セクション本体 (宣言順に 1 セクション = 1 フレーム) |
-| host → browser | text JSON `reset` | リセットのみ実施 |
+| host → browser | text JSON `flash_request` | Announces that N sections are about to be written |
+| host → browser | binary | Section body (one section per frame, in the announced order) |
+| host → browser | text JSON `reset` | Reset only |
 | host → browser | text JSON `ping` | 15 s heartbeat |
-| browser → host | text JSON `hello` | 接続直後の自己紹介 |
-| browser → host | text JSON `progress` | esptool-js の写経 |
-| browser → host | text JSON `done` | flash 完了 / 失敗 |
-| browser → host | text JSON `log` | esptool-js のログ転写 |
-| browser → host | text JSON `serial` | ESP シリアル モニタ 1 行 (`/monitor` SSE へ fan-out) |
-| browser → host | text JSON `pong` | heartbeat 応答 |
+| browser → host | text JSON `hello` | Introduction, sent right after connect |
+| browser → host | text JSON `progress` | esptool-js progress, relayed |
+| browser → host | text JSON `done` | Flash finished or failed |
+| browser → host | text JSON `log` | esptool-js log lines, copied across |
+| browser → host | text JSON `serial` | One line of the ESP serial monitor (fanned out to the `/monitor` SSE) |
+| browser → host | text JSON `pong` | Heartbeat reply |
 
 ## host → browser
 
@@ -44,34 +41,30 @@ WS URL: `ws://<host>:<port>/ws` (デフォルト `8765`)。
 }
 ```
 
-- `id`: この job を識別する UUID。`progress` / `done` で必ず送り返すこと。
-- `offset`: 16 進文字列 (`0x` 前置)。esptool-js には数値化して渡す。
-- `size`: バイト数。`sections` 配列の順序で、この直後に同数のバイナリ
-  フレームが届く。
+- `id`: UUID for this job. Always send it back on `progress` and `done`.
+- `offset`: a hex string (with a `0x` prefix). Pass it to esptool-js as a number.
+- `size`: byte count. After this message, the same number of binary frames arrive, in `sections` order.
 
-### バイナリ フレーム (セクション本体)
-`flash_request` 直後に、宣言順に N 個のバイナリ フレームが届く。各
-フレームは 1 セクション全体。チャンク分割は無し (将来追加するなら明示
-プロトコル変更)。
+### Binary frames (section bodies)
+Right after `flash_request`, N binary frames arrive in the announced order. Each frame is one whole section. There is no chunking (adding it later would be an explicit protocol change).
 
 ### `reset`
 ```json
 { "type": "reset" }
 ```
-RTS/DTR でリセットだけ行う指示。esptool-js stub 起動は任意。
+Reset only, via RTS/DTR. Starting the esptool-js stub is optional.
 
 ### `ping`
 ```json
 { "type": "ping" }
 ```
-15 秒ごとに送る。ブラウザは `pong` で返す。
+Sent every 15 seconds. The browser replies with `pong`.
 
 ### `superseded`
 ```json
 { "type": "superseded" }
 ```
-新しい接続が来たので閉じる旨の通知。受信したら ブラウザ側もクリーンに
-切断してよい (新タブで開いた等)。
+A newer connection arrived, so this one is closing. The browser may disconnect cleanly (for example the UI was opened in a new tab).
 
 ## browser → host
 
@@ -83,8 +76,7 @@ RTS/DTR でリセットだけ行う指示。esptool-js stub 起動は任意。
   "portInfo": { "usbVendorId": 12346, "usbProductId": 32769 }
 }
 ```
-接続直後に 1 度だけ送る。`portInfo` は `SerialPort.getInfo()` の結果。
-無くてもサーバーは受け付けるが、ステータス ページに UA は出る。
+Sent once, right after connect. `portInfo` is the result of `SerialPort.getInfo()`. The server still accepts the hello without it, but the status page will show the user agent.
 
 ### `progress`
 ```json
@@ -96,8 +88,7 @@ RTS/DTR でリセットだけ行う指示。esptool-js stub 起動は任意。
   "total": 1438720
 }
 ```
-esptool-js の write callback から発火。`section` は `flash_request.sections`
-の `name` と一致させる。`total` は省略可だが、初回は付けるべき。
+Fired from the esptool-js write callback. `section` must match a `name` in `flash_request.sections`. `total` may be omitted, but the first progress for a section should include it.
 
 ### `done`
 ```json
@@ -107,7 +98,7 @@ esptool-js の write callback から発火。`section` は `flash_request.sectio
   "success": true
 }
 ```
-失敗時:
+On failure:
 ```json
 {
   "type": "done",
@@ -116,8 +107,7 @@ esptool-js の write callback から発火。`section` は `flash_request.sectio
   "error": "MD5 mismatch on section 'app'"
 }
 ```
-`id` がマッチしない (古い job の遅延 done など) ものはサーバー側で無視
-される。
+A `done` whose `id` does not match (a late `done` from an old job, for example) is ignored by the server.
 
 ### `log`
 ```json
@@ -127,8 +117,7 @@ esptool-js の write callback から発火。`section` は `flash_request.sectio
   "message": "Hard resetting via RTS pin..."
 }
 ```
-`level` は `info` / `warn` / `error`。サーバーは stdout にプレフィクス
-付きで転写する。デバッグ用。
+`level` is `info`, `warn`, or `error`. The server copies the line to stdout with a prefix. This is for debugging.
 
 ### `serial`
 ```json
@@ -137,18 +126,14 @@ esptool-js の write callback から発火。`section` は `flash_request.sectio
   "data": "I (12345) tag: hello from ESP"
 }
 ```
-Monitor 中、ブラウザが WebSerial から読んだ 1 ログ行を **CR/LF を取り除いた
-状態** で送る。サーバーはリング バッファ (直近 200 行) に保存し、
-`/monitor` SSE の購読者全員に転送する。長さは 4096 byte で切られる
-(超過時は末尾に `…[truncated]` 付加)。Monitor 機能を実装しないクライアント
-は送らなくてよい。
+While the monitor is running, the browser sends each log line it read from WebSerial **with CR/LF already stripped**. The server keeps a ring buffer of the last 200 lines and forwards each line to every `/monitor` SSE subscriber. Lines are cut at 4096 bytes (a line that is too long gets `…[truncated]` appended). A client that does not implement the monitor does not have to send these.
 
 ### `pong`
 ```json
 { "type": "pong" }
 ```
 
-## ライフサイクル
+## Lifecycle
 
 ```
 browser connect
@@ -179,31 +164,23 @@ browser disconnect
 
 ## `/monitor` SSE (HTTP)
 
-WebSocket とは別系統。任意のクライアントが
+Separate from the WebSocket. Any client that requests
+
 ```
 GET /monitor
 Accept: text/event-stream
 ```
-で購読すると、まず ` : monitor stream open` のコメント フレームと、
-直近 200 行のリングを `data: <行>\n\n` で再生し、以降ブラウザが
-`serial` フレームで push してくる 1 行ごとに同形式で配信する。
-購読者は同時に複数 OK (fan-out)。サーバー側がブラウザ未接続でも
-購読自体は成立する (何も流れないだけ)。
 
-CLI ラッパは `tools/remote-flasher/monitor-stream.sh`。
+first receives a comment frame `: monitor stream open` and a replay of the last 200 ring-buffer lines as `data: <line>\n\n`. After that, each line the browser pushes in a `serial` frame is delivered in the same form. Several subscribers at once are fine (fan-out). The subscription itself succeeds even when no browser is connected (nothing flows).
 
-## エラー処理ガイド (browser 実装者向け)
+The CLI wrapper is `tools/remote-flasher/monitor-stream.sh`.
 
-- WebSerial が掴めていない / port が閉じている状態で `flash_request` が
-  来たら、即 `done {success:false, error:"no serial port"}` を返すこと。
-- 進行中に WebSocket が切れたら、esptool-js の状態をクリーンに片付けて
-  WebSerial を close する。サーバーは再接続を待つ。
-- 通信エラーで esptool-js が例外を投げたら、`log` で詳細を流し、`done
-  {success:false, error:...}` で締める。サーバーが SSE 経由で curl の
-  呼出側に返す。
+## Error handling (for the browser implementer)
 
-## バージョニング
+- If a `flash_request` arrives while WebSerial has no port, or the port is closed, reply at once with `done {success:false, error:"no serial port"}`.
+- If the WebSocket drops mid-flash, clean up esptool-js and close WebSerial. The server waits for a reconnect.
+- If esptool-js throws on a transport error, send the detail in `log` and finish with `done {success:false, error:...}`. The server returns that to the curl caller over SSE.
 
-このプロトコルは v1。後方互換性のない変更が必要になったら、`hello` と
-`flash_request` に `protocol: "v2"` を入れる予定。今は何も無いことが v1
-を意味する。
+## Versioning
+
+This protocol is v1. If a change cannot stay backward compatible, `hello` and `flash_request` will gain `protocol: "v2"`. Today, the absence of that field means v1.

@@ -120,12 +120,12 @@ function sendWsBinary(buf: ArrayBuffer | Uint8Array): boolean {
 
 function statusHtml(): string {
     const connected = browser
-        ? `接続中: ${browser.since.toISOString()}` +
+        ? `Connected: ${browser.since.toISOString()}` +
           (browser.hello?.userAgent ? ` (UA=${escapeHtml(browser.hello.userAgent)})` : '')
-        : 'ブラウザ クライアント未接続';
+        : 'No browser client connected';
     const flashing = activeJob ? `flashing job ${activeJob.id}` : 'idle';
     return `<!doctype html>
-<html lang="ja"><meta charset="utf-8">
+<html lang="en"><meta charset="utf-8">
 <title>Groki Bot remote-flasher</title>
 <style>
  body{font-family:system-ui,sans-serif;max-width:760px;margin:2em auto;padding:0 1em;color:#222}
@@ -137,11 +137,11 @@ function statusHtml(): string {
 <p>Listening on <code>${HOST}:${PORT}</code></p>
 <p>Browser: <strong class="${browser ? 'ok' : 'warn'}">${connected}</strong></p>
 <p>Flash state: <strong>${flashing}</strong></p>
-<h2>使い方</h2>
+<h2>How to use</h2>
 <ol>
- <li>ESP32 を USB 接続したマシンの Chrome/Edge で <a href="/app/"><code>/app/</code></a> を開き、Connect Serial で WebSerial 接続。
-  <br><span class="warn">WebSerial は secure context 必須 — <code>http://localhost</code> もしくは HTTPS でしか動かない。VPN 越しの IP 直接アクセスでは Chrome が API を無効化する。</span></li>
- <li>idf.py ラッパから次の curl で書き込み開始。</li>
+ <li>On the machine that has the ESP32 on USB, open <a href="/app/"><code>/app/</code></a> in Chrome or Edge and use Connect Serial for WebSerial.
+  <br><span class="warn">WebSerial needs a secure context. It only works on <code>http://localhost</code> or HTTPS. Opening the raw IP through a VPN makes Chrome disable the API.</span></li>
+ <li>Start a write from the idf.py wrapper with the curl below.</li>
 </ol>
 <pre>curl -N \\
   -F 'meta={"chip":"esp32s3","baud":460800,"erase":false,"sections":[
@@ -152,11 +152,11 @@ function statusHtml(): string {
   -F 'partition-table=@build/partition_table/partition-table.bin' \\
   -F 'app=@build/stackchan_idf.bin' \\
   http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}/flash</pre>
-<p>レスポンスは <code>text/event-stream</code>。各 section の進捗と最後の <code>done</code> を流す。</p>
-<p>リセットだけしたい時: <code>curl -X POST http://localhost:${PORT}/reset</code></p>
-<p>シリアル モニタ購読 (browser タブで Monitor を開始してから):
-<code>curl -sN http://localhost:${PORT}/monitor</code>。
-リング (直近 ${MONITOR_RING_LIMIT} 行) を初回 push してから生流送。</p>
+<p>The response is <code>text/event-stream</code>. It streams each section's progress and a final <code>done</code>.</p>
+<p>Reset only: <code>curl -X POST http://localhost:${PORT}/reset</code></p>
+<p>Subscribe to the serial monitor (start Monitor in the browser tab first):
+<code>curl -sN http://localhost:${PORT}/monitor</code>.
+The first push is the ring (the last ${MONITOR_RING_LIMIT} lines), then the live stream.</p>
 `;
 }
 

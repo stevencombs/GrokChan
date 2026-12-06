@@ -1,7 +1,6 @@
 # Groki Bot remote-flasher: host server
 
-VPN 越しの ブラウザに WebSerial + esptool-js を担当させて、ローカルの
-`idf.py` ラッパから 実機 (CoreS3) を flash するための host 中継サーバー。
+A host relay that lets a browser across a VPN own WebSerial and esptool-js, so a local `idf.py` wrapper can flash a board (CoreS3).
 
 ```
 idf.py wrapper / curl  --POST /flash (multipart)-->  this server
@@ -14,14 +13,14 @@ idf.py wrapper / curl  --POST /flash (multipart)-->  this server
                                                  ESP32 (CoreS3)
 ```
 
-ブラウザ側 (esptool-js を動かす SPA) の仕様は `../PROTOCOL.md` 参照。
+The browser side (the SPA that runs esptool-js) is specified in `../PROTOCOL.md`.
 
-## 必要なもの
+## What you need
 
-- Bun 1.0 以上 (`https://bun.sh/`)
-- どこか VPN/Tunnel 内で到達可能な ホスト
+- Bun 1.0 or newer (`https://bun.sh/`)
+- A host that something inside the VPN or tunnel can reach
 
-## 起動
+## Start
 
 ```sh
 cd tools/remote-flasher/server
@@ -29,27 +28,25 @@ bun install
 bun server.ts        # or `bun start`
 ```
 
-環境変数:
+Environment variables:
 
-| 変数 | デフォルト | 用途 |
+| Variable | Default | Use |
 |---|---|---|
-| `PORT` | `8765` | リッスン ポート |
-| `HOST` | `0.0.0.0` | bind アドレス |
+| `PORT` | `8765` | Listen port |
+| `HOST` | `0.0.0.0` | Bind address |
 
-`http://localhost:8765/` を開くと、ブラウザ接続状況と curl の例が見える
-ステータス ページが返る。
+Opening `http://localhost:8765/` returns a status page with the browser connection state and curl examples.
 
-## エンドポイント
+## Endpoints
 
 ### `GET /`
-シンプルな ステータス HTML。
+A simple status HTML page.
 
 ### `GET /ws`
-ブラウザ クライアント用 WebSocket。**1 つだけ**受け付ける。2 つ目が来たら
-既存接続に `{"type":"superseded"}` を送って切断し、新接続を採用する。
+WebSocket for the browser client. **Only one** is accepted. If a second arrives, the server sends `{"type":"superseded"}` to the existing connection, closes it, and adopts the new one.
 
 ### `POST /flash`
-`multipart/form-data`。フィールド:
+`multipart/form-data`. Fields:
 
 - `meta` (text, JSON):
   ```json
@@ -64,11 +61,9 @@ bun server.ts        # or `bun start`
     ]
   }
   ```
-- それぞれの section に対応する **同じフィールド名** の file part。
-  たとえば上の `meta` なら `bootloader`, `partition-table`, `app` の 3 つの
-  file part が要る。
+- One **file part with the same field name** as each section. For the `meta` above, that is three file parts: `bootloader`, `partition-table`, and `app`.
 
-レスポンスは `text/event-stream` (chunked)。次の 2 種類のイベントを流す:
+The response is `text/event-stream` (chunked). It streams two kinds of events:
 
 ```
 data: {"type":"progress","section":"app","written":12345,"total":40960}
@@ -76,17 +71,14 @@ data: {"type":"progress","section":"app","written":12345,"total":40960}
 data: {"type":"done","success":true}
 ```
 
-`done.success=false` の場合は `error` フィールドにメッセージが入る。
-タイムアウト 5 分。
+When `done.success` is false, the `error` field carries the message. Timeout is 5 minutes.
 
-ブラウザ未接続 → `503`、既に flash 中 → `409`、multipart parse 失敗 →
-`400`。
+No browser connected: `503`. A flash is already running: `409`. Multipart parse failed: `400`.
 
 ### `POST /reset`
-ブラウザに `{"type":"reset"}` を送り、esptool-js stub 経由で RTS/DTR
-リセットさせる。レスポンスは `{"ok":true}`。
+Sends `{"type":"reset"}` to the browser so it resets over RTS/DTR through the esptool-js stub. The response is `{"ok":true}`.
 
-## curl の例
+## curl example
 
 ```sh
 curl -N \
@@ -100,26 +92,23 @@ curl -N \
   http://localhost:8765/flash
 ```
 
-`-N` は curl の output buffering を切るためのオプションで、SSE 進捗を
-リアルタイム表示するのに必要。
+`-N` turns off curl's output buffering, which is what makes the SSE progress show up as it happens.
 
-## ブラウザ側 URL
+## URL on the browser side
 
-このサーバーは ブラウザ向けの SPA は配信しない。別エージェントが用意した
-ビルド済 SPA (たとえば GitHub Pages にホストされたもの) を開き、本サーバー
-の `ws://<host>:<port>/ws` を WebSocket URL として設定する。
+This server does not serve the browser SPA. Open the built SPA prepared by the other agent (for example one hosted on GitHub Pages) and set this server's `ws://<host>:<port>/ws` as the WebSocket URL.
 
-## ログ
+## Logs
 
-stdout に簡潔なログ:
+Short lines on stdout:
 
-- 接続 / 切断
-- flash 開始
-- セクションごと 10% 刻みの進捗
-- 完了 / 失敗
+- Connect and disconnect
+- Flash start
+- Progress per section, in 10% steps
+- Done or failed
 
-## 制約
+## Limits
 
-- 1 回に 1 つの flash しか走らない (排他)。
-- 1 つの ブラウザだけ受付 (2 つ目は既存を蹴る)。
-- WebSocket が落ちると 進行中の flash は即 失敗扱い。
+- Only one flash runs at a time (exclusive).
+- Only one browser is accepted (a second one kicks the first).
+- If the WebSocket drops, a flash that was in progress fails immediately.

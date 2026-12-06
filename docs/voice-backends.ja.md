@@ -1,5 +1,5 @@
-[English](voice-backends.md) | [中文](voice-backends.zh-CN.md) | [日本語](voice-backends.ja.md)
+# Other voice backends
 
-# 他の音声バックエンド
+This documentation is maintained in English. The Japanese translation of this page is no longer kept here.
 
-OpenAI Realtime、Gemini Live、`gbot` CLI によるタスク転送は [英文 README](voice-backends.md#other-voice-backends) を参照してください。
+Read the [English page](voice-backends.md).

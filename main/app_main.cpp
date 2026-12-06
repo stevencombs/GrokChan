@@ -273,9 +273,10 @@ extern "C" void app_main()
     static stackchan::config::DeviceConfig cfg = stackchan::config::load();
 
 #if defined(CONFIG_STACKCHAN_ESPNOW_POC)
-    // [ESP-NOW PoC] 通常起動をスキップし、M5Stack 公式 Stack-chan 互換の ESP-NOW
-    // 送受信だけ走らせる。固定チャネル + AP 非接続が前提なので通常 WiFi と排他。
-    // NVS 初期化済み (espnow_storage が要求)。
+    // [ESP-NOW PoC] Skip normal startup and only send and receive ESP-NOW
+    // packets compatible with official M5Stack Stack-chan. That needs a fixed
+    // channel and no AP, so it excludes normal Wi-Fi. NVS is already up
+    // (espnow_storage requires it).
     stackchan::app::espnow_poc_run();
     ESP_LOGW(kTag, "ESP-NOW PoC mode active — normal app startup skipped");
     for (;;) vTaskDelay(pdMS_TO_TICKS(1000));
@@ -287,9 +288,10 @@ extern "C" void app_main()
     const bool asr_mode = false;
 #endif
 
-    // ESP-NOW リモコン受信モード: WiFi を固定チャネル (AP 非接続) で使うため、
-    // httpd / 会話 / wifi_audio / STA 接続待ちの各タスクを起動しない。頭部は
-    // 受信ポーズが servo 目標角へ書き込んで動かす (servo タスク自体は通常起動)。
+    // ESP-NOW remote receive: Wi-Fi stays on a fixed channel with no AP, so
+    // httpd, conversation, wifi_audio, and the STA-wait tasks do not start.
+    // The head moves because received poses write servo target angles (the
+    // servo task itself still starts as usual).
 #if defined(CONFIG_STACKCHAN_ESPNOW_REMOTE_ENABLED)
     const bool espnow_mode = (cfg.operation_mode == stackchan::config::OperationMode::EspNowRemote);
 #else
@@ -522,8 +524,9 @@ extern "C" void app_main()
     // sequence (audio_stream / wifi_audio / conversation task spawn /
     // demo_loop babble decision / mic lip-sync task spawn) keeps its
     // existing shape. See config_service::OperationMode for the enum.
-    // asr_mode / cfg.operation_mode は camera gate のため早期 (NVS load 直後) に
-    // 確定済み。ここでは各モードの openai/jtts_idle を導出するだけ。
+    // asr_mode and cfg.operation_mode were fixed early (right after the NVS
+    // load) so the camera gate could use them. Here we only derive
+    // openai/jtts_idle for each mode.
     switch (cfg.operation_mode) {
     case stackchan::config::OperationMode::Conversation:
         cfg.openai_enabled = true;
@@ -539,7 +542,7 @@ extern "C" void app_main()
         break;
     case stackchan::config::OperationMode::AsrLocal:
 #if defined(CONFIG_STACKCHAN_ASR_ENABLED)
-        // ローカル音声 (ASR): マイクを ASR が占有するので会話も独り言も切る。
+        // On-device speech (ASR): the mic belongs to ASR, so conversation and babble stay off.
         cfg.openai_enabled = false;
         cfg.jtts_idle_enabled = false;
 #else
@@ -553,8 +556,9 @@ extern "C" void app_main()
 #endif
         break;
     case stackchan::config::OperationMode::EspNowRemote:
-        // ESP-NOW リモコン: 頭部は受信ポーズが駆動する。会話も独り言も切り、
-        // WiFi は固定チャネルにするので httpd/STA 接続は下で起動しない。
+        // ESP-NOW remote: received poses drive the head. Conversation and babble
+        // stay off, and Wi-Fi is a fixed channel, so httpd and the STA join
+        // do not start below.
         cfg.openai_enabled = false;
         cfg.jtts_idle_enabled = false;
         break;
@@ -637,21 +641,24 @@ extern "C" void app_main()
     ESP_LOGI(kTag, "audio_stream: disabled at compile time (slim build)");
 #endif
 
-    // cores3 の DMA 対応内部RAM は BLE + WiFi + httpd + ディスプレイ + AFE + マイク
-    // I2S DMA を同時に賄えない (mic の 512B DMA が取れず失敗)。ASR モードでは BLE を
-    // 切ってマイク DMA を通す。設定は Wi-Fi httpd (Web ページ) で可能。gatt への
-    // 非BLE経路 (set_wifi_connected) は null ガード済みなので BLE off でも安全。
-    // BLE は全モードで起動 (設定に必要)。ASR モードの内部/DMA RAM は
-    // SPIRAM_MALLOC_RESERVE_INTERNAL 拡大 + AFE/タスクの PSRAM 寄せで捻出する。
+    // CoreS3's DMA-capable internal RAM cannot hold BLE, Wi-Fi, httpd, the
+    // display, the AFE, and the mic I2S DMA at once (the mic's 512 B DMA
+    // buffer fails to allocate). ASR mode used to drop BLE so the mic DMA
+    // could fit, with settings on the Wi-Fi web page. Non-BLE paths into
+    // gatt (set_wifi_connected) are null-guarded, so BLE-off is safe.
+    // BLE now starts in every mode (settings need it). ASR mode's internal
+    // and DMA RAM come from a larger SPIRAM_MALLOC_RESERVE_INTERNAL plus
+    // putting the AFE and task stacks in PSRAM.
     if (auto r = stackchan::config::start(cfg); !r) {
         ESP_LOGE(kTag, "BLE config service failed to start: %d (continuing without BLE)",
                  static_cast<int>(r.error()));
     }
 
-    // ESP-NOW モードでは WiFi STA(AP接続) を張らない — ESP-NOW は固定チャネル
-    // 前提で、AP に繋ぐとチャネルがホップして受信できなくなる。WiFi の初期化は
-    // 後段の espnow::start が固定チャネルで行う。httpd も上がらないため HTTP sink
-    // 登録も飛ばす (設定は別モードで行う)。
+    // ESP-NOW mode does not join a Wi-Fi STA AP. ESP-NOW needs a fixed channel,
+    // and associating with an AP hops the channel so packets stop arriving.
+    // espnow::start below initialises Wi-Fi on that fixed channel. httpd does
+    // not come up either, so HTTP sink registration is skipped (change
+    // settings from another mode).
     if (!espnow_mode) {
         stackchan::app::wifi_start(cfg);
         // Same sink/getter on the Wi-Fi side. The Wi-Fi service starts on a worker
@@ -713,9 +720,10 @@ extern "C" void app_main()
     }
     stackchan::app::settings_sinks::register_avatar_bytecode_sinks();
 
-    // 音声 DB (jvox) / HMM ボイス (.htsvoice) のロードは app_main 末尾
-    // (run_demo_loop 直前) まで遅延する — 下記 defer_voice_load を参照。
-    // アップロード sink は register_avatar_bytecode_sinks 内で登録済み。
+    // Loading the voice DB (.jvox) and the HMM voice (.htsvoice) waits until
+    // the end of app_main, just before run_demo_loop. See defer_voice_load
+    // below. The upload sinks are already registered inside
+    // register_avatar_bytecode_sinks.
 
     // Camera capture / register sinks (no-op when the resident camera did
     // not come up; /api/status's has_camera derives from this registration).
@@ -858,11 +866,12 @@ extern "C" void app_main()
     if (!no_servo_bus && cfg.servo_enabled && g_servo_args != nullptr) {
         stackchan::app::start_servo_task(*g_servo_args);
     }
-    // ESP-NOW リモコン受信: WiFi(固定チャネル) + esp-now を起動し、受信ポーズを
-    // servo 目標角へ写像する。角度は on-wire 生値が 0.1 度想定なので /10 して度に
-    // する。servo タスクが台形速度で追従する (speed はゴール速度として素通し)。
-    // laser は CoreS3 に該当 GPIO が無いので現状は無視 (診断ログのみ)。受信 cb は
-    // esp-now の専用タスクから呼ばれるため atomic store のみで軽量に保つ。
+    // ESP-NOW remote receive: start Wi-Fi on a fixed channel plus esp-now, and
+    // map each received pose onto servo target angles. On-wire angles are in
+    // tenths of a degree, so divide by 10. The servo task follows with its
+    // trapezoid profile (speed is passed through as the goal speed). CoreS3
+    // has no GPIO for the laser, so it is ignored (log only). The receive
+    // callback runs on esp-now's own task, so it only stores atomics.
 #if defined(CONFIG_STACKCHAN_ESPNOW_REMOTE_ENABLED)
     if (espnow_mode) {
         if (no_servo_bus || !cfg.servo_enabled) {
@@ -883,8 +892,8 @@ extern "C" void app_main()
                     static_cast<std::uint16_t>(std::clamp<int>(p.speed, 0, 1023)),
                     std::memory_order_relaxed);
             }
-            // 受信の生存確認 + 写像の可視化 (~1 Hz に間引き。毎パケット出すと
-            // 50ms 周期のストリームでログが溢れる)。
+            // Liveness plus the mapped angles, throttled to about 1 Hz. A log on
+            // every packet would flood a 50 ms stream.
             static std::int64_t last_log_us = 0;
             const std::int64_t now_us = esp_timer_get_time();
             if (now_us - last_log_us > 1000000) {
@@ -923,13 +932,14 @@ extern "C" void app_main()
     // yields to any speaker activity (balloon say / MCP say / OTA chime) and
     // re-acquires the mic afterwards. See main/mic_lip_sync_task.cpp.
     if (asr_mode) {
-        // ローカル音声 (ASR) モード: マイクは ASR (WakeNet) が占有するので lip-sync は
-        // 起動しない。AFE の生成 (asr_probe_run) は httpd 起動後まで遅延する — AFE が
-        // 内部 RAM を断片化させると httpd の 12 KiB 連続ブロック確保が失敗するため
-        // (HMM ボイス ロードと同じ理由・下の http_started() 待ち後で生成)。
+        // On-device speech (ASR): WakeNet owns the mic, so lip-sync does not
+        // start. Creating the AFE (asr_probe_run) waits until after httpd is
+        // up — the AFE fragments internal RAM and then httpd cannot get its
+        // contiguous 12 KiB block (same reason as the HMM voice load; created
+        // after the http_started() wait below).
         ESP_LOGI(kTag, "ASR mode: WakeNet listening (lip-sync skipped; AFE deferred)");
     } else if (espnow_mode) {
-        // ESP-NOW リモコン モード: 顔と頭部が主役。マイク lip-sync は起動しない。
+        // ESP-NOW remote: the face and the head are the point. Mic lip-sync does not start.
         ESP_LOGI(kTag, "ESP-NOW mode: mic lip-sync skipped (remote drives the head)");
     } else if (!cfg.openai_enabled && !cfg.jtts_idle_enabled) {
         ESP_LOGI(kTag, "mic lip-sync: starting (conversation off, jtts idle off)");
@@ -1027,19 +1037,20 @@ extern "C" void app_main()
         "qr_boot", 3072, &board, tskIDLE_PRIORITY + 1, nullptr, 0);
 #endif
 
-    // HMM ボイス / 音声 DB のロードをここまで遅延させる。HMM ボイスの
-    // mmap+パースは内部 RAM を大きく消費・断片化させるので、これを httpd_start
-    // より先にやると httpd タスク (12 KiB 内部スタック) の確保が
-    // ESP_ERR_HTTPD_TASK で失敗し、ping は通るが HTTP が全く上がらなくなる
-    // (実機で判明。内部 RAM には 12 KiB 級の連続ブロックが実質 1 個しか無い)。
-    // httpd が上がる (= 12 KiB を確保する) まで待ってからロードすれば、その後の
-    // 断片化は httpd に影響しない。パースはこの main タスクの 16 KiB スタックで
-    // 行う (別ローダ タスクを作るとその内部スタック予約が httpd と競合するため
-    // NG)。render は別タスクなので、ここで数秒待っても顔描画は止まらない。
-    // Wi-Fi 未接続 (プロビジョニング等) で httpd が上がらない場合は ~40 s で
-    // 諦めてロード (競合する httpd が無いので問題ない)。
-    // ESP-NOW モードは httpd も TTS も使わないので、httpd 待ちもボイス ロードも
-    // 飛ばして即 demo_loop へ (顔 + 頭部追従のみ)。
+    // Delay the HMM voice and voice DB load until here. Mapping and parsing
+    // the HMM voice uses and fragments a lot of internal RAM. Doing that
+    // before httpd_start makes the httpd task's 12 KiB internal stack fail
+    // with ESP_ERR_HTTPD_TASK: ping works, HTTP never comes up (seen on
+    // device; there is essentially one contiguous 12 KiB block). Waiting
+    // until httpd is up (it has taken its 12 KiB) means later fragmentation
+    // does not affect it. Parsing runs on this main task's 16 KiB stack (a
+    // separate loader task would reserve another internal stack and fight
+    // httpd). Render is another task, so a few seconds here does not freeze
+    // the face. If Wi-Fi never connects (provisioning and similar) and httpd
+    // never starts, give up after about 40 s and load anyway (there is no
+    // httpd to collide with). ESP-NOW mode uses neither httpd nor TTS, so
+    // skip the wait and the voice load and go straight to demo_loop (face
+    // and head follow only).
     if (!espnow_mode) {
         for (int i = 0; i < 80 && !stackchan::wifi_config::http_started(); ++i) {
             vTaskDelay(pdMS_TO_TICKS(500));
@@ -1055,16 +1066,18 @@ extern "C" void app_main()
                 stackchan::app::start_led_task(*g_led_args);
             }
         }
-        // ASR モードでは重い HMM / unit ボイスをロードしない — その内部/DMA RAM を
-        // AFE + マイク I2S DMA に回すため。ウェイクワードの返事「はい」は軽い formant
-        // TTS で十分。他モードは従来どおり全ボイスを使う。
+        // ASR mode skips the heavy unit voice DB so that internal and DMA RAM
+        // can go to the AFE and the mic I2S DMA. The wake-word reply is a
+        // short formant phrase, which is enough. Other modes still load the
+        // unit DB. The HMM voice is loaded just below for reply quality.
         if (!asr_mode) {
             if (const auto units = stackchan::app::voice_db::init(); units > 0) {
                 ESP_LOGI(kTag, "jvox: voice DB active (%u units) — unit-concat TTS enabled", units);
             }
         } else {
-            // ASR モードでは重い unit ボイス DB は積まないが、HMM ボイスは返事の音質の
-            // ため載せる (16kHz モデルなら高速)。RAM に載るか実測で確認。
+            // ASR mode does not load the heavy unit voice DB. The HMM voice is
+            // still loaded (below) for reply quality, and a 16 kHz model is
+            // fast. Check on device that it fits in RAM.
             ESP_LOGI(kTag, "ASR mode: unit voice DB skipped");
         }
         if (stackchan::app::hmm_voice::init()) {
@@ -1072,8 +1085,8 @@ extern "C" void app_main()
         }
     }
 
-    // ASR モードの AFE 生成は httpd (+ HMM ボイス) の後まで遅延 — httpd が先に
-    // 12 KiB 連続ブロックを取れるようにするため。タスク スタックは PSRAM。
+    // ASR mode creates the AFE only after httpd (and the HMM voice) so httpd
+    // can take its contiguous 12 KiB block first. Task stacks are in PSRAM.
     if (asr_mode) {
         asr_probe_run(*g_state);
     }

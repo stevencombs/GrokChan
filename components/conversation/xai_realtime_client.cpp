@@ -68,7 +68,7 @@ constexpr std::size_t kAudioTxQueueLen = 96;
 // flexible array avoids a second heap allocation per chunk.
 struct AudioChunk {
     std::uint16_t len_bytes;
-    std::uint8_t data[];  // [len_bytes] G.711 µ-law samples
+    std::uint8_t data[]; // [len_bytes] G.711 µ-law samples
 };
 
 // OpenAI Realtime only offers pcm16 at 24 kHz or G.711 at 8 kHz, so the
@@ -77,8 +77,7 @@ constexpr std::uint32_t kG711SampleRate = 8000;
 
 // Standard G.711 µ-law decode (Sun algorithm, BIAS = 0x84). One companded
 // byte -> one 16-bit PCM sample.
-std::int16_t ulaw_to_pcm16(std::uint8_t u_val)
-{
+std::int16_t ulaw_to_pcm16(std::uint8_t u_val) {
     u_val = ~u_val;
     std::int32_t t = ((u_val & 0x0F) << 3) + 0x84;
     t <<= (u_val & 0x70) >> 4;
@@ -89,13 +88,13 @@ std::int16_t ulaw_to_pcm16(std::uint8_t u_val)
 // byte out. Used to shrink the mic uplink from PCM16 @ 24 kHz (~65 KB/s
 // JSON+base64) down to PCM_MU @ 8 kHz (~11 KB/s) so coex hiccups don't
 // build up enough backlog to evict the audio tx ring.
-std::uint8_t pcm16_to_ulaw(std::int16_t pcm)
-{
+std::uint8_t pcm16_to_ulaw(std::int16_t pcm) {
     constexpr int kBias = 0x84;
     constexpr int kClip = 32635;
     std::uint8_t sign = (pcm < 0) ? 0x80 : 0x00;
     int mag = sign ? -static_cast<int>(pcm) : static_cast<int>(pcm);
-    if (mag > kClip) mag = kClip;
+    if (mag > kClip)
+        mag = kClip;
     mag += kBias;
     int seg = 7;
     int test = 0x4000;
@@ -113,10 +112,11 @@ class XaiRealtimeClient::Impl {
 public:
     explicit Impl(std::string api_key) : api_key_{std::move(api_key)} {}
 
-    ~Impl() { teardown(); }
+    ~Impl() {
+        teardown();
+    }
 
-    tl::expected<void, ConversationError> start(const ConversationConfig& config)
-    {
+    tl::expected<void, ConversationError> start(const ConversationConfig& config) {
         if (client_ != nullptr) {
             return tl::unexpected{ConversationError::InvalidState};
         }
@@ -194,9 +194,8 @@ public:
         // Allocate the sender's 6 KiB stack from PSRAM via WithCaps — keeps
         // internal RAM available for mbedtls's transient RSA / AES contexts
         // during TLS handshake (those can be 8-16 KiB each).
-        if (xTaskCreatePinnedToCoreWithCaps(&Impl::sender_trampoline, "rt_audio_tx",
-                                            kSenderTaskStack, this, kSenderTaskPrio,
-                                            &sender_task_, kSenderTaskCore,
+        if (xTaskCreatePinnedToCoreWithCaps(&Impl::sender_trampoline, "rt_audio_tx", kSenderTaskStack, this,
+                                            kSenderTaskPrio, &sender_task_, kSenderTaskCore,
                                             MALLOC_CAP_SPIRAM) != pdPASS) {
             teardown();
             return tl::unexpected{ConversationError::TransportInit};
@@ -209,10 +208,11 @@ public:
         return {};
     }
 
-    void stop() { teardown(); }
+    void stop() {
+        teardown();
+    }
 
-    tl::expected<void, ConversationError> push_audio(std::span<const std::int16_t> pcm)
-    {
+    tl::expected<void, ConversationError> push_audio(std::span<const std::int16_t> pcm) {
         const auto st = state_.load(std::memory_order_relaxed);
         // Thinking still accepts audio. The wake phrase is often the next
         // thing the user says while the previous noise turn is open, and
@@ -235,8 +235,7 @@ public:
         // Keeping the chunks in PSRAM matters because the queue can hold a
         // few seconds of audio during a network stall.
         const std::size_t alloc = sizeof(AudioChunk) + pcm.size();
-        auto* chunk = static_cast<AudioChunk*>(
-            heap_caps_malloc(alloc, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        auto* chunk = static_cast<AudioChunk*>(heap_caps_malloc(alloc, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
         if (chunk == nullptr) {
             return tl::unexpected{ConversationError::OutOfMemory};
         }
@@ -264,8 +263,7 @@ public:
         return {};
     }
 
-    tl::expected<void, ConversationError> submit_tool_result(std::string_view call_id, std::string_view output_json)
-    {
+    tl::expected<void, ConversationError> submit_tool_result(std::string_view call_id, std::string_view output_json) {
         std::lock_guard lock{send_mutex_};
         if (client_ == nullptr || !esp_websocket_client_is_connected(client_)) {
             return tl::unexpected{ConversationError::NotConnected};
@@ -295,49 +293,12 @@ public:
         return {};
     }
 
-    // A screen tap speaks a fixed English greeting. The model was answering
-    // the old text turn with a tool call and no audio. force_message is
-    // synthesized speech and does not need response.create.
-    tl::expected<void, ConversationError> request_attention()
-    {
-        std::lock_guard lock{send_mutex_};
-        if (client_ == nullptr || !esp_websocket_client_is_connected(client_)) {
-            return tl::unexpected{ConversationError::NotConnected};
-        }
-        if (response_active_.exchange(false, std::memory_order_relaxed)) {
-            cJSON* cancel = cJSON_CreateObject();
-            cJSON_AddStringToObject(cancel, "type", "response.cancel");
-            const bool cancel_ok = send_json(cancel);
-            cJSON_Delete(cancel);
-            if (!cancel_ok) {
-                return tl::unexpected{ConversationError::SendFailed};
-            }
-        }
-
-        cJSON* root = cJSON_CreateObject();
-        cJSON_AddStringToObject(root, "type", "conversation.item.create");
-        cJSON* item = cJSON_AddObjectToObject(root, "item");
-        cJSON_AddStringToObject(item, "type", "force_message");
-        cJSON_AddStringToObject(item, "role", "assistant");
-        cJSON_AddBoolToObject(item, "interruptible", true);
-        cJSON* content = cJSON_AddArrayToObject(item, "content");
-        cJSON* part = cJSON_CreateObject();
-        cJSON_AddStringToObject(part, "type", "output_text");
-        cJSON_AddStringToObject(part, "text", "Hi. I'm retro bot.");
-        cJSON_AddItemToArray(content, part);
-        const bool item_ok = send_json(root);
-        cJSON_Delete(root);
-        if (!item_ok) {
-            return tl::unexpected{ConversationError::SendFailed};
-        }
-        // response.created may still be in flight. Arm cancel so a second
-        // tap can stop this greeting.
-        response_active_.store(true, std::memory_order_relaxed);
-        return {};
+    // A face tap wakes locally (beep + icon). Do not synthesize a greeting.
+    tl::expected<void, ConversationError> request_attention() {
+        return tl::unexpected{ConversationError::InvalidState};
     }
 
-    tl::expected<void, ConversationError> cancel_response()
-    {
+    tl::expected<void, ConversationError> cancel_response() {
         std::lock_guard lock{send_mutex_};
         if (client_ == nullptr || !esp_websocket_client_is_connected(client_)) {
             return tl::unexpected{ConversationError::NotConnected};
@@ -363,11 +324,24 @@ public:
         return {};
     }
 
-    void set_event_callback(EventCallback cb) { event_callback_ = std::move(cb); }
+    void set_event_callback(EventCallback cb) {
+        event_callback_ = std::move(cb);
+    }
 
-    ConversationState state() const { return state_.load(std::memory_order_relaxed); }
+    ConversationState state() const {
+        return state_.load(std::memory_order_relaxed);
+    }
 
-    std::uint32_t tx_evicted_chunks() const { return tx_evicted_total_.load(std::memory_order_relaxed); }
+    std::uint32_t tx_evicted_chunks() const {
+        return tx_evicted_total_.load(std::memory_order_relaxed);
+    }
+
+    void update_instructions(std::string instructions) {
+        config_.instructions = std::move(instructions);
+        if (client_ != nullptr) {
+            send_session_update();
+        }
+    }
 
 private:
     // ---- lifecycle ---------------------------------------------------------
@@ -378,8 +352,7 @@ private:
     // cumulative total is published per turn via tx_evicted_chunks(). Runs
     // only on the push_audio caller's task, so last_evict_log_ms_ needs no
     // synchronisation; the total is atomic because it is read cross-task.
-    void note_tx_eviction()
-    {
+    void note_tx_eviction() {
         static constexpr std::uint32_t kEvictLogIntervalMs = 5000;
         const std::uint32_t total = tx_evicted_total_.fetch_add(1, std::memory_order_relaxed) + 1;
         const std::uint32_t now_ms = static_cast<std::uint32_t>(esp_timer_get_time() / 1000);
@@ -390,8 +363,7 @@ private:
         }
     }
 
-    void teardown()
-    {
+    void teardown() {
         // Stop the sender first so it can't issue more writes against a
         // client we're about to destroy. Push a nullptr sentinel to unblock
         // a sender waiting on xQueueReceive.
@@ -401,7 +373,8 @@ private:
             xQueueSend(audio_tx_queue_, &sentinel, 0);
             // Sender will self-delete; poll briefly for it to exit.
             for (int i = 0; i < 200; ++i) {
-                if (eTaskGetState(sender_task_) == eDeleted) break;
+                if (eTaskGetState(sender_task_) == eDeleted)
+                    break;
                 vTaskDelay(pdMS_TO_TICKS(10));
             }
             sender_task_ = nullptr;
@@ -409,7 +382,8 @@ private:
         if (audio_tx_queue_ != nullptr) {
             AudioChunk* chunk = nullptr;
             while (xQueueReceive(audio_tx_queue_, &chunk, 0) == pdTRUE) {
-                if (chunk != nullptr) heap_caps_free(chunk);
+                if (chunk != nullptr)
+                    heap_caps_free(chunk);
             }
             vQueueDelete(audio_tx_queue_);
             audio_tx_queue_ = nullptr;
@@ -438,16 +412,14 @@ private:
 
     // ---- audio sender task -------------------------------------------------
 
-    static void sender_trampoline(void* arg)
-    {
+    static void sender_trampoline(void* arg) {
         static_cast<Impl*>(arg)->sender_loop();
         // Matches xTaskCreatePinnedToCoreWithCaps: frees the PSRAM-resident
         // stack as well as the TCB.
         vTaskDeleteWithCaps(nullptr);
     }
 
-    void sender_loop()
-    {
+    void sender_loop() {
         AudioChunk* chunk = nullptr;
         while (!sender_should_exit_.load(std::memory_order_acquire)) {
             // Block with a small cap so we wake periodically to re-check the
@@ -469,10 +441,11 @@ private:
     // disconnect through the normal Error path and conv-task drives the
     // reconnect. The mic side keeps producing in the meantime; the next
     // teardown will flush whatever is left in the queue.
-    void send_one_chunk(AudioChunk* chunk)
-    {
-        if (client_ == nullptr) return;
-        if (!esp_websocket_client_is_connected(client_)) return;
+    void send_one_chunk(AudioChunk* chunk) {
+        if (client_ == nullptr)
+            return;
+        if (!esp_websocket_client_is_connected(client_))
+            return;
 
         const std::uint8_t* raw_ptr = chunk->data;
         const std::size_t raw_len = chunk->len_bytes;
@@ -493,36 +466,30 @@ private:
             return;
         }
 
-        const std::uint32_t t0 =
-            static_cast<std::uint32_t>(esp_timer_get_time() / 1000);
+        const std::uint32_t t0 = static_cast<std::uint32_t>(esp_timer_get_time() / 1000);
         int send_rc;
         {
             std::lock_guard lock{send_mutex_};
             send_rc = esp_websocket_client_send_text(client_, json_scratch_.data(), n, kSendTimeout);
         }
-        const std::uint32_t dt =
-            static_cast<std::uint32_t>(esp_timer_get_time() / 1000) - t0;
+        const std::uint32_t dt = static_cast<std::uint32_t>(esp_timer_get_time() / 1000) - t0;
         ++audio_seq_;
         if (send_rc <= 0) {
             // esp_websocket_client already called abort_connection() — the
             // DISCONNECTED event will fire and conv-task reconnects. We log
             // for visibility but don't propagate.
-            ESP_LOGW(kTag, "audio send failed seq=%lu dt=%lums size=%dB rc=%d",
-                     static_cast<unsigned long>(audio_seq_),
+            ESP_LOGW(kTag, "audio send failed seq=%lu dt=%lums size=%dB rc=%d", static_cast<unsigned long>(audio_seq_),
                      static_cast<unsigned long>(dt), n, send_rc);
         } else if (dt >= 100 || (audio_seq_ % 100) == 1) {
             // Debug-only heartbeat — per-send lines flood the log on a
             // congested uplink; aggregates live in the per-turn metrics.
             const UBaseType_t queued = uxQueueMessagesWaiting(audio_tx_queue_);
-            ESP_LOGD(kTag, "audio send seq=%lu dt=%lums queued=%u",
-                     static_cast<unsigned long>(audio_seq_),
-                     static_cast<unsigned long>(dt),
-                     static_cast<unsigned>(queued));
+            ESP_LOGD(kTag, "audio send seq=%lu dt=%lums queued=%u", static_cast<unsigned long>(audio_seq_),
+                     static_cast<unsigned long>(dt), static_cast<unsigned>(queued));
         }
     }
 
-    void set_state(ConversationState s)
-    {
+    void set_state(ConversationState s) {
         const ConversationState prev = state_.exchange(s, std::memory_order_relaxed);
         if (prev != s) {
             ConversationEvent ev{};
@@ -532,15 +499,13 @@ private:
         }
     }
 
-    void emit(const ConversationEvent& ev)
-    {
+    void emit(const ConversationEvent& ev) {
         if (event_callback_) {
             event_callback_(ev);
         }
     }
 
-    void emit_error(ConversationError code, std::string message)
-    {
+    void emit_error(ConversationError code, std::string message) {
         ConversationEvent ev{};
         ev.type = ConversationEventType::Error;
         ev.error = code;
@@ -550,13 +515,11 @@ private:
 
     // ---- WebSocket transport ----------------------------------------------
 
-    static void websocket_event_trampoline(void* arg, esp_event_base_t /*base*/, std::int32_t event_id, void* data)
-    {
+    static void websocket_event_trampoline(void* arg, esp_event_base_t /*base*/, std::int32_t event_id, void* data) {
         static_cast<Impl*>(arg)->on_websocket_event(event_id, static_cast<esp_websocket_event_data_t*>(data));
     }
 
-    void on_websocket_event(std::int32_t event_id, const esp_websocket_event_data_t* data)
-    {
+    void on_websocket_event(std::int32_t event_id, const esp_websocket_event_data_t* data) {
         switch (event_id) {
         case WEBSOCKET_EVENT_CONNECTED:
             ESP_LOGI(kTag, "WEBSOCKET_EVENT_CONNECTED");
@@ -584,8 +547,7 @@ private:
         }
     }
 
-    void on_websocket_data(const esp_websocket_event_data_t* data)
-    {
+    void on_websocket_data(const esp_websocket_event_data_t* data) {
         if (data == nullptr || data->data_len < 0) {
             return;
         }
@@ -629,8 +591,7 @@ private:
         }
     }
 
-    bool send_json(cJSON* root)
-    {
+    bool send_json(cJSON* root) {
         char* text = cJSON_PrintUnformatted(root);
         if (text == nullptr) {
             return false;
@@ -645,8 +606,7 @@ private:
 
     // ---- outbound: session.update -----------------------------------------
 
-    void send_session_update()
-    {
+    void send_session_update() {
         // xAI Speech-to-Speech session.update. The model is already on the
         // WebSocket URL. web_search runs on xAI's servers. Local function
         // tools (face, head) still come back to this device.
@@ -654,8 +614,7 @@ private:
         cJSON_AddStringToObject(root, "type", "session.update");
         cJSON* session = cJSON_AddObjectToObject(root, "session");
 
-        cJSON_AddStringToObject(session, "voice",
-                                config_.voice.empty() ? "eve" : config_.voice.c_str());
+        cJSON_AddStringToObject(session, "voice", config_.voice.empty() ? "eve" : config_.voice.c_str());
         if (!config_.instructions.empty()) {
             cJSON_AddStringToObject(session, "instructions", config_.instructions.c_str());
         }
@@ -683,7 +642,7 @@ private:
         cJSON* out = cJSON_AddObjectToObject(audio, "output");
         cJSON* out_fmt = cJSON_AddObjectToObject(out, "format");
         cJSON_AddStringToObject(out_fmt, "type", "audio/pcmu");
-        // Spoken audio is raw µ-law frames, not base64 inside JSON. A greeting
+        // Spoken audio is raw µ-law frames, not base64 inside JSON. A reply
         // is several kilobytes; keeping it out of cJSON avoids dropped frames.
         cJSON_AddStringToObject(out, "transport", "binary");
 
@@ -692,8 +651,8 @@ private:
         cJSON_AddStringToObject(search, "type", "web_search");
         cJSON* location = cJSON_AddObjectToObject(search, "location");
         cJSON_AddStringToObject(location, "country", "US");
-        cJSON_AddStringToObject(location, "region", "Indiana");
-        cJSON_AddStringToObject(location, "timezone", "America/Indiana/Indianapolis");
+        cJSON_AddStringToObject(location, "region", "Eastern");
+        cJSON_AddStringToObject(location, "timezone", "America/New_York");
         cJSON_AddItemToArray(tools, search);
         for (const auto& tool : config_.tools) {
             cJSON* t = cJSON_CreateObject();
@@ -714,18 +673,19 @@ private:
         cJSON_Delete(root);
         ESP_LOGI(kTag, "session.update sent (%u local tools + web_search)",
                  static_cast<unsigned>(config_.tools.size()));
+        for (const auto& tool : config_.tools) {
+            ESP_LOGI(kTag, "session.update local tool: %s", tool.name.c_str());
+        }
     }
 
     // ---- inbound: server event dispatch -----------------------------------
 
-    static const char* json_str(const cJSON* obj, const char* key)
-    {
+    static const char* json_str(const cJSON* obj, const char* key) {
         const cJSON* item = cJSON_GetObjectItemCaseSensitive(obj, key);
         return cJSON_IsString(item) ? item->valuestring : nullptr;
     }
 
-    void parse_server_event(const char* json, std::size_t len)
-    {
+    void parse_server_event(const char* json, std::size_t len) {
         cJSON* root = cJSON_ParseWithLength(json, len);
         if (root == nullptr) {
             ESP_LOGW(kTag, "failed to parse server event");
@@ -809,15 +769,13 @@ private:
         cJSON_Delete(root);
     }
 
-    void emit_simple(ConversationEventType type)
-    {
+    void emit_simple(ConversationEventType type) {
         ConversationEvent ev{};
         ev.type = type;
         emit(ev);
     }
 
-    void emit_wire_audio(const std::uint8_t* bytes, std::size_t nbytes)
-    {
+    void emit_wire_audio(const std::uint8_t* bytes, std::size_t nbytes) {
         if (bytes == nullptr || nbytes == 0) {
             return;
         }
@@ -844,8 +802,7 @@ private:
         emit(ev);
     }
 
-    void handle_audio_delta(const cJSON* root)
-    {
+    void handle_audio_delta(const cJSON* root) {
         const char* delta = json_str(root, "delta");
         if (delta == nullptr) {
             return;
@@ -858,8 +815,7 @@ private:
         emit_wire_audio(decoded->data(), decoded->size());
     }
 
-    void handle_function_call_done(const cJSON* root)
-    {
+    void handle_function_call_done(const cJSON* root) {
         const char* call_id = json_str(root, "call_id");
         const char* name = json_str(root, "name");
         const char* arguments = json_str(root, "arguments");
@@ -900,8 +856,8 @@ private:
     // TEMP: per-chunk sequence counter for the push_audio diagnostic log.
     std::uint32_t audio_seq_{0};
     bool pending_tool_call_{false};
-    bool output_is_ulaw_{false};            // wire codec for assistant audio (g711_ulaw vs pcm16)
-    bool logged_audio_{false};              // one log line per spoken response
+    bool output_is_ulaw_{false};               // wire codec for assistant audio (g711_ulaw vs pcm16)
+    bool logged_audio_{false};                 // one log line per spoken response
     std::atomic<bool> response_active_{false}; // a response is mid-generation (set/cleared from the WS task)
 
     // RX frame reassembly (PSRAM).
@@ -933,63 +889,54 @@ private:
     std::unordered_map<std::string, std::string> fn_args_;
 };
 
-XaiRealtimeClient::XaiRealtimeClient(std::string api_key)
-    : impl_{std::make_unique<Impl>(std::move(api_key))}
-{
-}
+XaiRealtimeClient::XaiRealtimeClient(std::string api_key) : impl_{std::make_unique<Impl>(std::move(api_key))} {}
 
 XaiRealtimeClient::~XaiRealtimeClient() = default;
 
-void XaiRealtimeClient::set_event_callback(EventCallback cb)
-{
+void XaiRealtimeClient::set_event_callback(EventCallback cb) {
     impl_->set_event_callback(std::move(cb));
 }
 
-std::uint32_t XaiRealtimeClient::tx_evicted_chunks() const
-{
+std::uint32_t XaiRealtimeClient::tx_evicted_chunks() const {
     return impl_->tx_evicted_chunks();
 }
 
-tl::expected<void, ConversationError> XaiRealtimeClient::start(const ConversationConfig& config)
-{
+tl::expected<void, ConversationError> XaiRealtimeClient::start(const ConversationConfig& config) {
     return impl_->start(config);
 }
 
-void XaiRealtimeClient::stop()
-{
+void XaiRealtimeClient::update_instructions(std::string instructions) {
+    impl_->update_instructions(std::move(instructions));
+}
+
+void XaiRealtimeClient::stop() {
     impl_->stop();
 }
 
-tl::expected<void, ConversationError> XaiRealtimeClient::push_audio(std::span<const std::int16_t> pcm)
-{
+tl::expected<void, ConversationError> XaiRealtimeClient::push_audio(std::span<const std::int16_t> pcm) {
     return impl_->push_audio(pcm);
 }
 
-tl::expected<void, ConversationError> XaiRealtimeClient::commit_audio()
-{
+tl::expected<void, ConversationError> XaiRealtimeClient::commit_audio() {
     // OpenAI Realtime uses server-side VAD — end-of-utterance is detected
     // remotely, so there is nothing to commit explicitly.
     return {};
 }
 
 tl::expected<void, ConversationError> XaiRealtimeClient::submit_tool_result(std::string_view call_id,
-                                                                               std::string_view output_json)
-{
+                                                                            std::string_view output_json) {
     return impl_->submit_tool_result(call_id, output_json);
 }
 
-tl::expected<void, ConversationError> XaiRealtimeClient::cancel_response()
-{
+tl::expected<void, ConversationError> XaiRealtimeClient::cancel_response() {
     return impl_->cancel_response();
 }
 
-tl::expected<void, ConversationError> XaiRealtimeClient::request_attention()
-{
+tl::expected<void, ConversationError> XaiRealtimeClient::request_attention() {
     return impl_->request_attention();
 }
 
-ConversationState XaiRealtimeClient::state() const
-{
+ConversationState XaiRealtimeClient::state() const {
     return impl_->state();
 }
 

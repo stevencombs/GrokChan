@@ -1,28 +1,30 @@
 # SPDX-FileCopyrightText: 2026 Kenta IDA <fuga@fugafuga.org>
 # SPDX-License-Identifier: BSL-1.0
-"""gen_units_openjtalk: pyopenjtalk (Open JTalk) でモーラ単位 WAV を生成する。
+"""gen_units_openjtalk: synthesise one WAV per mora with pyopenjtalk (Open JTalk).
 
 Usage:
     <venv>/bin/python gen_units_openjtalk.py <ref_index.tsv> <outdir> \
         [--voice <path.htsvoice>] [--half-tone <n>]
 
---voice: 使用する HTS 音声モデル (省略時は pyopenjtalk 同梱の Mei)。
-         CC ライセンスで確認済みの候補:
-           - Mei (同梱, mei_normal)          … CC BY 3.0, 女声, 素の単発 F0 ~375 Hz → --half-tone -6
-           - tohoku-f01-{neutral,happy,...}  … CC BY 4.0, 女声, ~254 Hz → --half-tone -2
-           - nitech_jp_atr503_m001           … CC BY 3.0, 男声, ~123 Hz → --half-tone 0
---half-tone: 半音単位のピッチシフト (負で低く)。単位の素のピッチを合成目標
-         (女声 ~210 / 男声 ~130 Hz) に近づけて PSOLA のシフト量を減らす。
+--voice: HTS voice model (default: the Mei voice shipped with pyopenjtalk).
+         Candidates whose license was checked:
+           - Mei (bundled, mei_normal)       ... CC BY 3.0, female, raw F0 ~375 Hz -> --half-tone -6
+           - tohoku-f01-{neutral,happy,...}  ... CC BY 4.0, female, ~254 Hz -> --half-tone -2
+           - nitech_jp_atr503_m001           ... CC BY 3.0, male, ~123 Hz -> --half-tone 0
+--half-tone: pitch shift in semitones (negative is lower). Pull each unit's
+         raw pitch toward the synthesis target (female ~210 Hz / male ~130 Hz)
+         so PSOLA has less shifting to do.
 
-<ref_index.tsv> は jtts_gen_units が書く index.tsv (key_hex \t kana \t ...) —
-キー採番の正本として流用する。各モーラは「<かな>ー」(長音付き) で合成する:
-  - 語末短母音の無声化 (「す」→ s だけ) を避ける
-  - 有声部が長くなり TD-PSOLA の伸縮材料が増える
-出力: <outdir>/mora_<key>.wav (16 kHz mono i16) + index.tsv + ATTRIBUTION.md
+<ref_index.tsv> is the index.tsv written by jtts_gen_units (key_hex, kana, ...).
+It is reused as the source of truth for key numbering. Each mora is synthesised
+as "<kana>" plus a long-vowel mark:
+  - avoids a word-final short vowel being devoiced down to the consonant alone
+  - leaves a longer voiced stretch for TD-PSOLA to stretch and squash
+Output: <outdir>/mora_<key>.wav (16 kHz mono int16) plus index.tsv and ATTRIBUTION.md
 
-音声モデル: pyopenjtalk 同梱の HTS Voice "Mei" (MMDAgent Project Team /
-名古屋工業大学、CC BY 3.0)。生成した単位 DB は派生著作物として同ライセンスの
-帰属表示が必要 — ATTRIBUTION.md を DB と一緒に配布すること。
+Voice model: the HTS Voice "Mei" shipped with pyopenjtalk (MMDAgent Project Team /
+Nagoya Institute of Technology, CC BY 3.0). A unit DB made from it is a
+derivative and needs the same attribution. Ship ATTRIBUTION.md with the DB.
 """
 
 import struct

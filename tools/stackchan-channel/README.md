@@ -5,23 +5,19 @@ SPDX-License-Identifier: BSL-1.0
 
 # stackchan-channel — Claude Code Channel adapter for Stack-chan
 
-Claude Code から Stack-chan (M5Stack の卓上ロボット firmware) を **MCP tool
-として直接操作**するための Bun TypeScript アダプタ。
+A Bun TypeScript adapter that lets Claude Code **drive a Stack-chan** (the M5Stack desktop-robot firmware) **directly as MCP tools**.
 
-Stack-chan firmware の `/mcp/*` REST API ([components/wifi_config_service/http_handlers.cpp](../../components/wifi_config_service/http_handlers.cpp))
-を Claude Code Channel (`claude/channel` 機能) でラップする。Claude が
-`mcp__stackchan__say` 等を呼ぶ → このアダプタが Stack-chan の HTTPS REST に
-転送 → 実機が即時反応。
+It wraps the firmware's `/mcp/*` REST API ([components/wifi_config_service/http_handlers.cpp](../../components/wifi_config_service/http_handlers.cpp)) in a Claude Code Channel (`claude/channel`). Claude calls `mcp__stackchan__say` and the rest, this adapter forwards that to the Stack-chan HTTPS REST API, and the robot reacts immediately.
 
-## アーキテクチャ
+## Architecture
 
 ```
-[Claude Code (どこか)]                  [自宅 LAN]
+[Claude Code (anywhere)]                [home LAN]
    │ stdio MCP                       ┌──────────────────┐
    ▼                                 │ cloudflared      │
 ┌──────────────┐  HTTPS              │ stackchan.user.  │
 │ stackchan-   │─── + Bearer ────────│ example.com      │
-│ channel      │     (Tunnel経由)    │                  │
+│ channel      │     (via tunnel)    │                  │
 │ (this Bun)   │                     │ ↓ LAN HTTP       │
 └──────────────┘                     │ Stack-chan       │
    │ subprocess                      │  esp_http_server │
@@ -29,72 +25,66 @@ Stack-chan firmware の `/mcp/*` REST API ([components/wifi_config_service/http_
 [claude]                             └──────────────────┘
 ```
 
-## 提供される MCP tool
+## MCP tools
 
-| Tool | 説明 |
+| Tool | Meaning |
 |---|---|
-| `say(text)` | 発話。text は ひらがな (jtts は漢字 → 読み変換 を持たない) |
+| `say(text)` | Speak. `text` must be hiragana (jtts does not turn kanji into a reading) |
 | `set_expression(expression)` | `neutral` / `idle` / `happy` / `sad` / `angry` / `doubt` / `sleepy` / `listening` / `thinking` / `excited` / `curious` / `confused` / `surprised` / `dizzy` / `affection` / `bored` |
-| `set_balloon(text, hold_ms?)` | アバター下の吹き出しに表示 |
-| `get_state()` | FW ver / IP / Wi-Fi / バッテリ / ボード種別を JSON で取得 |
+| `set_balloon(text, hold_ms?)` | Show text in the balloon under the avatar |
+| `get_state()` | Firmware version, IP, Wi-Fi, battery, and board type, as JSON |
 
-## push events (Phase 2 〜)
+## Push events (phase 2 and later)
 
-device 側で起きたことを Claude に通知する仕組み。adapter が起動時に
-`GET /mcp/events` を long-poll (SSE) で開き続け、firmware が発生したイベントを
-`text/event-stream` で順次 push。adapter は MCP の
-`notifications/claude/channel/event` として Claude に転送する。
+A way to tell Claude about something that happened on the device. On startup the adapter opens `GET /mcp/events` as a long-poll (SSE) and keeps it open. The firmware pushes events as `text/event-stream`. The adapter forwards each one to Claude as an MCP `notifications/claude/channel/event`.
 
-| event | data 例 | 発火タイミング |
+| event | example data | when it fires |
 |---|---|---|
-| `boot` | `{"firmware":"v0.5.2","ip":"192.168.1.42","board":0}` | Wi-Fi で IP を取得した直後に 1 回 |
-| `touch` | `{"direction":"front_to_back"}` | 頭部 capacitive touch で front→back / back→front のストロークが完了 |
-| `say_done` | `{}` | `say` で渡したテキストの再生が物理的に終了 (speaker queue drain 後) |
-| `conversation_state` | `{"state":"listening"}` | 会話バックエンドの状態遷移 (`disabled`/`waiting_wifi`/`connecting`/`listening`/`talking`/`yielded`/`reconnecting`/`error`) |
+| `boot` | `{"firmware":"v0.5.2","ip":"192.168.1.42","board":0}` | Once, right after Wi-Fi gets an IP |
+| `touch` | `{"direction":"front_to_back"}` | A stroke on the head capacitive touch finished, front to back or back to front |
+| `say_done` | `{}` | Playback of the text passed to `say` has physically finished (after the speaker queue drains) |
+| `conversation_state` | `{"state":"listening"}` | The conversation backend changed state (`disabled` / `waiting_wifi` / `connecting` / `listening` / `talking` / `yielded` / `reconnecting` / `error`) |
 
-wire 上は `event: <type>\ndata: {…}\n\n` の素直な SSE 形式。15 秒ごとに
-`: keepalive` コメント フレームが入り、Cloudflare Tunnel の idle close を
-回避する。adapter 側は切断時に exponential backoff (1s→30s) で自動再接続。
+On the wire this is ordinary SSE: `event: <type>\ndata: {…}\n\n`. A `: keepalive` comment frame every 15 seconds keeps a Cloudflare Tunnel from closing the idle connection. On disconnect the adapter reconnects with exponential backoff (1 s up to 30 s).
 
-## セットアップ
+## Setup
 
-### 1. Stack-chan firmware 側
+### 1. On the Stack-chan firmware
 
-`sdkconfig.defaults.local` (gitignore 済) に Bearer token を設定:
+Set a bearer token in `sdkconfig.defaults.local` (gitignored):
 ```
-CONFIG_MCP_API_TOKEN="ランダムな英数字 32 文字程度"
+CONFIG_MCP_API_TOKEN="about 32 random letters and digits"
 ```
-空文字 = `/mcp/*` 全て 404 で disable される。
+An empty string disables every `/mcp/*` route with 404.
 
-`make build flash` で焼き込み。
+Flash with `make build flash`.
 
-### 2. Cloudflare Tunnel (自宅サーバから Stack-chan を公開)
+### 2. Cloudflare Tunnel (publish the Stack-chan from a machine at home)
 
-`cloudflared` を Stack-chan と同じ LAN の常時起動マシン (Mac mini / Raspberry
-Pi / NAS 等) にインストール:
+Install `cloudflared` on a machine that stays on and shares a LAN with the Stack-chan (a Mac mini, a Raspberry Pi, a NAS, and so on):
 
 ```bash
-# Zero Trust ダッシュボードで Tunnel 作成 → 認証情報 (JSON) ダウンロード
+# Create a tunnel in the Zero Trust dashboard and download the credentials JSON
 cloudflared tunnel create stackchan
 cloudflared tunnel route dns stackchan stackchan.user.example.com
 
-# Public Hostname として stackchan.user.example.com → http://192.168.x.x:80
-# (Stack-chan の LAN IP) を設定
+# Public hostname: stackchan.user.example.com → http://192.168.x.x:80
+# (the Stack-chan's LAN IP)
 
 cloudflared tunnel run stackchan
 ```
 
-systemd / launchd / Docker 等で常駐化推奨。
+Run it under systemd, launchd, or Docker so it stays up.
 
-### 3. Claude Code 側
+### 3. On the Claude Code side
 
-`tools/stackchan-channel/` で依存をインストール:
+Install dependencies in `tools/stackchan-channel/`:
 ```bash
 cd tools/stackchan-channel
 bun install
 ```
 
-プロジェクト root に `.mcp.json` を置く (or 既存のものに追記):
+Put `.mcp.json` at the project root (or add this to the one you already have):
 ```json
 {
   "mcpServers": {
@@ -103,33 +93,32 @@ bun install
       "args": ["./tools/stackchan-channel/index.ts"],
       "env": {
         "STACKCHAN_URL": "https://stackchan.user.example.com",
-        "STACKCHAN_TOKEN": "ランダムな英数字 32 文字程度"
+        "STACKCHAN_TOKEN": "about 32 random letters and digits"
       }
     }
   }
 }
 ```
 
-`STACKCHAN_TOKEN` は firmware 側 `CONFIG_MCP_API_TOKEN` と完全一致させる。
+`STACKCHAN_TOKEN` must match the firmware's `CONFIG_MCP_API_TOKEN` exactly.
 
-リサーチ プレビュー期間中、自前 Channel は allowlist に無いので
-`--dangerously-load-development-channels` で起動:
+During the research preview, a channel you built yourself is not on the allowlist, so start with `--dangerously-load-development-channels`:
 ```bash
 claude --dangerously-load-development-channels server:stackchan
 ```
 
-## 動作確認
+## Checking that it works
 
-### Channel adapter なしで firmware だけ叩く
+### Hit the firmware without the channel adapter
 
 ```bash
-# /mcp/state — 状態取得
+# /mcp/state — read status
 curl -H "Authorization: Bearer $STACKCHAN_TOKEN" \
      https://stackchan.user.example.com/mcp/state
 
-# /mcp/say — 発話 (text/plain body)
+# /mcp/say — speak (text/plain body; hiragana only)
 curl -X POST -H "Authorization: Bearer $STACKCHAN_TOKEN" \
-     -d "こんにちは" \
+     --data-binary @greeting.txt \
      https://stackchan.user.example.com/mcp/say
 
 # /mcp/expression
@@ -137,43 +126,44 @@ curl -X POST -H "Authorization: Bearer $STACKCHAN_TOKEN" \
      -d "happy" \
      https://stackchan.user.example.com/mcp/expression
 
-# /mcp/balloon (hold_ms はクエリ パラメタ)
+# /mcp/balloon (hold_ms is a query parameter)
 curl -X POST -H "Authorization: Bearer $STACKCHAN_TOKEN" \
      -d "Hello!" \
      "https://stackchan.user.example.com/mcp/balloon?hold_ms=3000"
 ```
 
-### Claude Code 経由
+`greeting.txt` is a text file of hiragana. The on-device engine does not convert kanji into a reading.
 
-`claude --dangerously-load-development-channels server:stackchan` で起動後、
-terminal で:
+### Through Claude Code
+
+After `claude --dangerously-load-development-channels server:stackchan`, in the terminal:
 ```
-> Stack-chan に「こんにちは」と言わせて
+> Ask Stack-chan to say a short greeting in hiragana
 ```
-→ Claude が `mcp__stackchan__say(text="こんにちは")` を呼んで実機が発話。
+Claude calls `mcp__stackchan__say` with hiragana text and the robot speaks.
 
-## 想定エラー
+## Errors you should expect
 
-| ステータス | 原因 / 対策 |
+| Status | Cause / what to do |
 |---|---|
-| `HTTP 404` | `CONFIG_MCP_API_TOKEN` が空 → firmware が API を disable。`sdkconfig.defaults.local` で設定して再ビルド |
-| `HTTP 401` | `STACKCHAN_TOKEN` 不一致。adapter env と firmware Kconfig を見比べる |
-| `HTTP 503 service unavailable: ... sink not registered` | firmware 起動シーケンス中 (起動直後)。app_main の `set_mcp_*_sink` が走るまで待つ |
-| `fetch error: ENOTFOUND` | Cloudflare Tunnel が落ちてる、または DNS 未伝播 |
-| 発話されない (say は 200 を返すが音が出ない) | 別の音声が再生中、または ECHO BASE 未接続 (AtomS3R) |
+| `HTTP 404` | `CONFIG_MCP_API_TOKEN` is empty, so the firmware disabled the API. Set it in `sdkconfig.defaults.local` and rebuild |
+| `HTTP 401` | `STACKCHAN_TOKEN` does not match. Compare the adapter env with the firmware Kconfig |
+| `HTTP 503 service unavailable: ... sink not registered` | The firmware is still starting (right after boot). Wait until `app_main` runs `set_mcp_*_sink` |
+| `fetch error: ENOTFOUND` | The Cloudflare Tunnel is down, or DNS has not propagated |
+| Nothing is spoken (`say` returns 200 but there is no sound) | Another clip is playing, or the ECHO BASE is not connected (AtomS3R) |
 
-## ファイル
+## Files
 
-- `index.ts` — メイン (~150 行)
+- `index.ts` — main file (about 150 lines)
 - `package.json`
-- `README.md` (このファイル)
+- `README.md` (this file)
 
-## /mcp/events を手元で見る (デバッグ)
+## Watching `/mcp/events` yourself (debug)
 
 ```bash
 curl -N -H "Authorization: Bearer $STACKCHAN_TOKEN" \
      https://stackchan.user.example.com/mcp/events
-# 起動直後:
+# right after boot:
 # : stackchan mcp-events stream open
 #
 # event: boot
@@ -182,24 +172,18 @@ curl -N -H "Authorization: Bearer $STACKCHAN_TOKEN" \
 # event: conversation_state
 # data: {"state":"waiting_wifi"}
 #
-# ... (なで操作で)
+# ... (after a stroke on the head)
 # event: touch
 # data: {"direction":"front_to_back"}
 #
-# : keepalive   (15 秒ごと)
+# : keepalive   (every 15 seconds)
 ```
 
-同時 subscriber は 1 つだけ。新しい GET が来ると以前の長期接続は切断される
-(adapter を多重起動した場合の症状)。
+Only one subscriber at a time. A new GET drops the previous long-lived connection (what you see if the adapter is started twice).
 
-## 制限事項
+## Limits
 
-- **テキスト → 漢字 → 読み 変換 なし**: 漢字混じり文字列は jtts が読めない。
-  Claude には「ひらがなで指示せよ」を `instructions` で伝達済
-- **同時 say の調停 粗い**: 2 つの `say` が連続すると 2 つ目のワーカが
-  speaker idle 待ちでブロック。長時間連投すると task heap が嵩む。今は許容
-- **`notifications/claude/channel/event` は experimental**: Claude Code の
-  Channel 機能はリサーチ プレビュー。schema 変更があり得るので、見えなく
-  なったら adapter の method 名を見直す
-- **bearer token は Kconfig**: BLE / Wi-Fi 設定 UI からは変更不可。Phase 3
-  で NVS 化予定
+- **No text-to-reading conversion for kanji.** jtts cannot read a string that mixes in kanji. Claude is already told, in `instructions`, to use hiragana
+- **Back-to-back `say` calls are only roughly serialized.** If two `say` calls arrive in a row, the second worker blocks waiting for the speaker to go idle. A long burst grows the task heap. That is accepted for now
+- **`notifications/claude/channel/event` is experimental.** Claude Code Channels are a research preview. The schema may change. If events stop showing up, look at the method name in the adapter
+- **The bearer token is Kconfig.** It cannot be changed from the BLE or Wi-Fi settings UI. NVS storage is planned for phase 3

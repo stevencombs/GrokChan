@@ -12,7 +12,10 @@
 #include <freertos/task.h>
 
 #include "avatar/expression.hpp"
+#include "board/nekomimi_led_strip.hpp"
+#include "groki_motion/motion.hpp"
 #include "hang_diag.hpp"
+#include "voice_envelope.hpp"
 
 namespace stackchan::app {
 
@@ -20,40 +23,61 @@ namespace {
 
 constexpr const char* kTag = "led";
 // 10 Hz. Faster refresh crowded core 1 and dropped screen taps.
-constexpr TickType_t kPeriodTicks = pdMS_TO_TICKS(100);
-constexpr std::uint32_t kTalkColorMs = 200;
+// 50 Hz, so a 25 ms attack is visible. I2C is skipped when the colour
+// has not moved.
+constexpr TickType_t kPeriodTicks = pdMS_TO_TICKS(20);
 
-inline std::uint8_t scale8(std::uint8_t c, std::uint8_t gain) noexcept
-{
+inline std::uint8_t scale8(std::uint8_t c, std::uint8_t gain) noexcept {
     return static_cast<std::uint8_t>((static_cast<std::uint16_t>(c) * gain) / 255);
 }
 
 // hue 0..255, full saturation and value.
-void hue_to_rgb(std::uint8_t hue, std::uint8_t& r, std::uint8_t& g, std::uint8_t& b) noexcept
-{
+void hue_to_rgb(std::uint8_t hue, std::uint8_t& r, std::uint8_t& g, std::uint8_t& b) noexcept {
     const std::uint8_t sector = static_cast<std::uint8_t>(hue / 43); // 0..5
     const std::uint8_t frac = static_cast<std::uint8_t>((hue % 43) * 6);
     const std::uint8_t q = static_cast<std::uint8_t>(255 - frac);
     switch (sector) {
-    case 0: r = 255; g = frac; b = 0; break;
-    case 1: r = q; g = 255; b = 0; break;
-    case 2: r = 0; g = 255; b = frac; break;
-    case 3: r = 0; g = q; b = 255; break;
-    case 4: r = frac; g = 0; b = 255; break;
-    default: r = 255; g = 0; b = q; break;
+    case 0:
+        r = 255;
+        g = frac;
+        b = 0;
+        break;
+    case 1:
+        r = q;
+        g = 255;
+        b = 0;
+        break;
+    case 2:
+        r = 0;
+        g = 255;
+        b = frac;
+        break;
+    case 3:
+        r = 0;
+        g = q;
+        b = 255;
+        break;
+    case 4:
+        r = frac;
+        g = 0;
+        b = 255;
+        break;
+    default:
+        r = 255;
+        g = 0;
+        b = q;
+        break;
     }
 }
 
-void paint(board::LedStrip& strip, std::size_t begin, std::size_t end,
-           std::uint8_t r, std::uint8_t g, std::uint8_t b) noexcept
-{
+void paint(board::LedStrip& strip, std::size_t begin, std::size_t end, std::uint8_t r, std::uint8_t g,
+           std::uint8_t b) noexcept {
     for (std::size_t i = begin; i < end; ++i) {
         strip.set(i, r, g, b);
     }
 }
 
-void led_task_entry(void* arg)
-{
+void led_task_entry(void* arg) {
     auto& args = *static_cast<LedTaskArgs*>(arg);
     auto& strip = *args.strip;
     auto& state = *args.state;
@@ -64,11 +88,24 @@ void led_task_entry(void* arg)
         return;
     }
 
-    // Left half is the power light. Right half (index 1 on a 2-LED chain)
-    // changes colour only while the bot is speaking.
-    const std::size_t right = n < 2 ? n : n / 2;
-    std::uint32_t next_hue_ms = 0;
-    std::uint8_t hue = 0;
+#if CONFIG_GROKCHAN_LED_PROBE
+    // Off unless GROKCHAN_LED_PROBE is set. The body LEDs are the PY32 strip.
+    if (n == 12) {
+        ESP_LOGI(kTag, "led probe: trying PY32 IO14 12x WS2812C (I2C 0x6F) bright white for 1500 ms");
+    } else {
+        ESP_LOGI(kTag, "led probe: trying primary strip count=%u bright white for 1500 ms", static_cast<unsigned>(n));
+    }
+    strip.fill(255, 255, 255);
+    (void)strip.show();
+    vTaskDelay(pdMS_TO_TICKS(1500));
+    strip.clear();
+    (void)strip.show();
+    if (n == 12) {
+        board::NekomimiLedStrip::probe_white(9, "GPIO9 Port B OUT (washishi nekomimi)");
+        board::NekomimiLedStrip::probe_white(2, "GPIO2 Port A data (washishi CoreS3 alternate)");
+        board::NekomimiLedStrip::probe_white(17, "GPIO17 Port C");
+    }
+#endif
     bool was_talking = false;
 
     TickType_t last_wake = xTaskGetTickCount();
@@ -79,28 +116,73 @@ void led_task_entry(void* arg)
         }
 
         const std::uint8_t bright = state.led.brightness.load(std::memory_order_relaxed);
+        const auto fx = static_cast<groki_motion::DanceLed>(state.led.fx.load(std::memory_order_relaxed));
         const bool talking = state.conv.voice_state.load(std::memory_order_relaxed) ==
                              static_cast<std::uint8_t>(avatar::VoiceState::Speaking);
         const std::uint32_t now_ms = static_cast<std::uint32_t>(esp_timer_get_time() / 1000);
-        if (talking && (!was_talking || static_cast<std::int32_t>(now_ms - next_hue_ms) >= 0)) {
-            hue = static_cast<std::uint8_t>(esp_random());
-            next_hue_ms = now_ms + kTalkColorMs;
+        const float mouth = state.face.mouth_open.load(std::memory_order_relaxed);
+        const std::uint8_t speak_color = state.led.speak_color.load(std::memory_order_relaxed);
+#if CONFIG_GROKCHAN_DIAG
+        if (talking != was_talking) {
+            if (talking && fx == groki_motion::DanceLed::None) {
+                ESP_LOGI(kTag, "speaking LEDs start: %u pixels, envelope %.2f, C64 color %u", static_cast<unsigned>(n),
+                         mouth, static_cast<unsigned>(speak_color));
+            } else if (talking) {
+                ESP_LOGI(kTag, "speaking LEDs held: dance fx=%u owns the strip, pixels 0-%u", static_cast<unsigned>(fx),
+                         static_cast<unsigned>(n - 1));
+            } else {
+                ESP_LOGI(kTag, "speaking LEDs stop: pixels 0-%u off", static_cast<unsigned>(n - 1));
+            }
         }
+#endif
         was_talking = talking;
 
-        paint(strip, 0, right, scale8(255, bright), scale8(255, bright), scale8(220, bright));
-        if (talking) {
-            std::uint8_t r = 0, g = 0, b = 0;
-            hue_to_rgb(hue, r, g, b);
-            paint(strip, right, n, scale8(r, bright), scale8(g, bright), scale8(b, bright));
-        } else {
-            paint(strip, right, n, 0, 0, 0);
+        // Same envelope as the mouth. Off when idle. Colour steps on syllables.
+        std::uint8_t pr = 0;
+        std::uint8_t pg = 0;
+        std::uint8_t pb = 0;
+        if (fx == groki_motion::DanceLed::Rainbow) {
+            const std::uint8_t gain = bright < 96 ? 96 : bright;
+            hue_to_rgb(static_cast<std::uint8_t>(now_ms / 8), pr, pg, pb);
+            pr = scale8(pr, gain);
+            pg = scale8(pg, gain);
+            pb = scale8(pb, gain);
+        } else if (fx == groki_motion::DanceLed::Gold) {
+            const std::uint8_t gain = bright < 96 ? 96 : bright;
+            pr = scale8(255, gain);
+            pg = scale8(170, gain);
+            pb = scale8(32, gain);
+        } else if (fx == groki_motion::DanceLed::PinkCyan) {
+            const std::uint8_t gain = bright < 96 ? 96 : bright;
+            pr = scale8(255, gain);
+            pg = scale8(40, gain);
+            pb = scale8(180, gain);
+        } else if (talking && mouth > 0.02f) {
+            float m = mouth;
+            if (m > 1.0f) {
+                m = 1.0f;
+            }
+            // Steps of 8 keep the I2C bus off a write that the eye will not see.
+            const auto level = static_cast<std::uint8_t>(static_cast<std::uint8_t>(m * 255.0f) & ~7u);
+            const auto& src = kC64SpeakPalette[speak_color % kC64SpeakPaletteCount];
+            pr = scale8(c64_led_channel(src.r), level);
+            pg = scale8(c64_led_channel(src.g), level);
+            pb = scale8(c64_led_channel(src.b), level);
         }
 
-        {
-            DiagSpan refresh{DiagOwner::Led, DiagStage::LedRefreshEnter, DiagStage::LedRefreshExit,
-                             "led_refresh", true};
-            (void)strip.show();
+        static std::uint8_t last_r = 1;
+        static std::uint8_t last_g = 1;
+        static std::uint8_t last_b = 1;
+        if (pr != last_r || pg != last_g || pb != last_b) {
+            paint(strip, 0, n, pr, pg, pb);
+            DiagSpan refresh{DiagOwner::Led, DiagStage::LedRefreshEnter, DiagStage::LedRefreshExit, "led_refresh",
+                             true};
+            if (const auto shown = strip.show(); !shown) {
+                ESP_LOGW(kTag, "strip refresh failed");
+            }
+            last_r = pr;
+            last_g = pg;
+            last_b = pb;
         }
         vTaskDelayUntil(&last_wake, kPeriodTicks);
     }
@@ -108,8 +190,7 @@ void led_task_entry(void* arg)
 
 } // namespace
 
-void start_led_task(LedTaskArgs& args)
-{
+void start_led_task(LedTaskArgs& args) {
     xTaskCreatePinnedToCore(led_task_entry, "led", 4096, &args, 2, nullptr, 1);
 }
 

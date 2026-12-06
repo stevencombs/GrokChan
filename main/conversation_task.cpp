@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BSL-1.0
 
 #include "conversation_task.hpp"
+#include "wifi_sta.hpp"
 
 #include <algorithm>
 #include <array>
@@ -36,7 +37,7 @@
 #include "conversation/xiaozhi_client.hpp"
 #include "led_runtime.hpp"
 #include "utf8.hpp"
-#include "wifi_sta.hpp"
+#include "voice_envelope.hpp"
 
 #include <jtts/jtts.hpp>
 
@@ -100,11 +101,11 @@ constexpr std::uint32_t kReconnectBackoffCapMs = 30u * 1000u;
 // (which tracks the protocol) because we hold "Speaking" until the speaker
 // has physically drained, independent of when response.done arrives.
 enum class Local : std::uint8_t {
-    Init,       // waiting for the session to reach Listening
-    Listening,  // mic streaming up
-    Thinking,   // speech_stopped seen; accumulating the reply
-    Speaking,   // playing the reply through the speaker
-    Yielded,    // I2S handed off to BLE audio streamer (mic + speaker ended)
+    Init,      // waiting for the session to reach Listening
+    Listening, // mic streaming up
+    Thinking,  // speech_stopped seen; accumulating the reply
+    Speaking,  // playing the reply through the speaker
+    Yielded,   // I2S handed off to BLE audio streamer (mic + speaker ended)
 };
 
 // Built-in persona, used when the device setting `system-prompt` is empty.
@@ -119,11 +120,13 @@ const char* kInstructions =
     "The speak_katakoto tool makes short robot-style Japanese kana sounds. Use it only for sound effects, "
     "imitation and short noises; after calling it you do not need to repeat the same thing in normal speech.";
 
-conv::ToolDefinition make_set_expression_tool()
-{
+conv::ToolDefinition make_set_expression_tool() {
     return conv::ToolDefinition{
         .name = "set_expression",
-        .description = "Change Groki's facial expression. Use it to show emotion.",
+        .description = "Change the robot's face. Call it when the user asks for a look or an emotion. "
+                       "expression must be one of: neutral, happy, sad, angry, doubt, confused, surprised, sleepy, "
+                       "listening, thinking, excited, curious, dizzy, affection, bored. "
+                       "The face holds for a few seconds, then returns to neutral.",
         .parameters_json = R"({"type":"object","properties":{"expression":{"type":"string",)"
                            R"("enum":["neutral","idle","happy","sad","angry","doubt","sleepy",)"
                            R"("listening","thinking","excited","curious","confused",)"
@@ -132,43 +135,38 @@ conv::ToolDefinition make_set_expression_tool()
     };
 }
 
-conv::ToolDefinition make_set_head_pose_tool()
-{
+conv::ToolDefinition make_set_head_pose_tool() {
     return conv::ToolDefinition{
         .name = "set_head_pose",
-        .description = "Turn Groki's head. yaw is left/right (-40 to 40 degrees), pitch is up/down (-10 to 25 degrees).",
+        .description =
+            "Turn Groki's head. yaw is left/right (-40 to 40 degrees), pitch is up/down (-10 to 25 degrees).",
         .parameters_json =
             R"({"type":"object","properties":{)"
             R"("yaw_deg":{"type":"number"},"pitch_deg":{"type":"number"}},"required":["yaw_deg","pitch_deg"]})",
     };
 }
 
-conv::ToolDefinition make_set_volume_tool()
-{
+conv::ToolDefinition make_set_volume_tool() {
     return conv::ToolDefinition{
         .name = "set_volume",
-        .description =
-            "Change how loud the speaker is. Use it when the user asks to turn the volume up or down, "
-            "set a level, mute, or unmute. level is 0 to 100. direction is up, down, mute, or unmute "
-            "when they do not give a number. Then say the new level out loud.",
-        .parameters_json =
-            R"({"type":"object","properties":{)"
-            R"("level":{"type":"integer","minimum":0,"maximum":100},)"
-            R"("direction":{"type":"string","enum":["up","down","mute","unmute"]}}})",
+        .description = "Change how loud the speaker is. Use it when the user asks to turn the volume up or down, "
+                       "set a level, mute, or unmute. level is 0 to 100. direction is up, down, mute, or unmute "
+                       "when they do not give a number. Then say the new level out loud.",
+        .parameters_json = R"({"type":"object","properties":{)"
+                           R"("level":{"type":"integer","minimum":0,"maximum":100},)"
+                           R"("direction":{"type":"string","enum":["up","down","mute","unmute"]}}})",
     };
 }
 
-conv::ToolDefinition make_speak_katakoto_tool()
-{
+conv::ToolDefinition make_speak_katakoto_tool() {
     return conv::ToolDefinition{
         .name = "speak_katakoto",
         .description =
             "Make a short robot-style sound in Japanese kana. "
             "kana may contain only hiragana, katakana, the long-vowel mark \"ー\", the small \"っ\" and spaces; "
             "no kanji. Examples: \"ぴこーん\" / \"こんにちわー\" / \"がんばるぞー\".",
-        .parameters_json =
-            R"({"type":"object","properties":{)"
-            R"("kana":{"type":"string","maxLength":48}},"required":["kana"]})",
+        .parameters_json = R"({"type":"object","properties":{)"
+                           R"("kana":{"type":"string","maxLength":48}},"required":["kana"]})",
     };
 }
 
@@ -254,20 +252,18 @@ public:
             mic_sample_rate_ = 8000;
             speaker_sample_rate_ = 8000;
         }
-        mic_chunk_samples_ = mic_sample_rate_ * 40 / 1000;        // 40 ms per chunk
+        mic_chunk_samples_ = mic_sample_rate_ * 40 / 1000; // 40 ms per chunk
         jitter_buffer_samples_ = speaker_sample_rate_ * kJitterBufferMs / 1000u;
     }
 
-    void run()
-    {
+    void run() {
         // XiaoZhi is keyed by its server URL rather than an API key; the other
         // providers need a non-empty api_key. The value itself is never logged.
-        const bool have_credentials = provider_ == config::Provider::XiaoZhi ? !xiaozhi_url_.empty()
-                                                                             : !api_key_.empty();
+        const bool have_credentials =
+            provider_ == config::Provider::XiaoZhi ? !xiaozhi_url_.empty() : !api_key_.empty();
         ESP_LOGI(kTag, "provider=%s key=%s", provider_name(), have_credentials ? "yes" : "no");
         if (!have_credentials) {
-            ESP_LOGW(kTag,
-                     "credentials empty for provider %s — conversation disabled; screen taps ignored",
+            ESP_LOGW(kTag, "credentials empty for provider %s — conversation disabled; screen taps ignored",
                      provider_name());
             state_.conv.status.store(ConvStatus::Disabled, std::memory_order_relaxed);
             vTaskDelete(nullptr);
@@ -293,9 +289,8 @@ public:
         // of trying to alloc late and failing harder.
         for (auto* buf : seg_buf_) {
             if (buf == nullptr) {
-                ESP_LOGE(kTag,
-                         "seg_buf not provided by app_main — conversation disabled "
-                         "(boot-time internal-RAM reservation failed)");
+                ESP_LOGE(kTag, "seg_buf not provided by app_main — conversation disabled "
+                               "(boot-time internal-RAM reservation failed)");
                 state_.conv.status.store(ConvStatus::Error, std::memory_order_relaxed);
                 vTaskDelete(nullptr);
                 return;
@@ -307,7 +302,9 @@ public:
         } else if (provider_ == config::Provider::XiaoZhi) {
             client_ = std::make_unique<conv::XiaoZhiClient>(xiaozhi_url_, xiaozhi_token_);
         } else if (provider_ == config::Provider::Xai) {
-            client_ = std::make_unique<conv::XaiRealtimeClient>(api_key_);
+            auto xai = std::make_unique<conv::XaiRealtimeClient>(api_key_);
+            xai_ = xai.get();
+            client_ = std::move(xai);
         } else {
             client_ = std::make_unique<conv::OpenAiRealtimeClient>(api_key_);
         }
@@ -354,6 +351,7 @@ public:
                 // session-ready event; outer loop will drain_events()
                 // and the existing handler progresses us to Listening.
             }
+            maybe_refresh_clock();
             drain_events();
             service_state();
         }
@@ -362,8 +360,7 @@ public:
 private:
     // ---- event bridge: WS task -> this task --------------------------------
 
-    void enqueue_event(const conv::ConversationEvent& ev)
-    {
+    void enqueue_event(const conv::ConversationEvent& ev) {
         auto* copy = new conv::ConversationEvent(ev);
         if (xQueueSend(event_queue_, &copy, 0) != pdTRUE) {
             ESP_LOGW(kTag, "event queue full, dropping %d", static_cast<int>(ev.type));
@@ -371,8 +368,7 @@ private:
         }
     }
 
-    void drain_events()
-    {
+    void drain_events() {
         conv::ConversationEvent* ev = nullptr;
         while (xQueueReceive(event_queue_, &ev, 0) == pdTRUE) {
             handle_event(*ev);
@@ -384,8 +380,7 @@ private:
     // recovery path to drop stale events emitted by the WebSocket client we
     // just shut down — otherwise the freshly-connected new client gets
     // immediately knocked over by a left-over DISCONNECTED from the old one.
-    void flush_events()
-    {
+    void flush_events() {
         conv::ConversationEvent* ev = nullptr;
         std::size_t dropped = 0;
         while (xQueueReceive(event_queue_, &ev, 0) == pdTRUE) {
@@ -399,8 +394,49 @@ private:
 
     // ---- session lifecycle -------------------------------------------------
 
-    bool connect()
-    {
+    std::string xai_instructions() const {
+        std::string text = "You are retro bot, a small desktop robot. "
+                           "You are friendly and you keep every reply short enough to say aloud. "
+                           "Always speak English. Never speak Chinese or Japanese. "
+                           "Speak the answer yourself. A tool call does not replace speaking. "
+                           "You look up weather, news, and other facts with web search on this robot. "
+                           "Stay quiet until the user says retro bot or taps your screen. "
+                           "Do not introduce yourself. Never say your name unless they ask who you are. "
+                           "A wake phrase or a screen tap is not a question. Wait for what they want, then answer. "
+                           "After they start a conversation, keep talking with them until they tap the screen again. "
+                           "When the user asks to change the volume, call set_volume, then say the new level. "
+                           "When the user asks you to look a certain way, call set_expression. "
+                           "The names are neutral, happy, sad, angry, doubt, confused, surprised, and sleepy. "
+                           "The face holds for a few seconds, then returns to neutral. ";
+        if (!system_prompt_.empty()) {
+            text = system_prompt_ + " Always speak English. Never speak Chinese. " +
+                   "When the user asks you to look a certain way, call set_expression "
+                   "(neutral, happy, sad, angry, doubt, confused, surprised, sleepy). ";
+        }
+        text += eastern_clock_sentence();
+        return text;
+    }
+
+    void maybe_refresh_clock() {
+        if (xai_ == nullptr || local_ == Local::Yielded) {
+            return;
+        }
+        const std::uint32_t now = now_ms();
+        if (last_clock_check_ms_ != 0 && static_cast<std::uint32_t>(now - last_clock_check_ms_) < 15000) {
+            return;
+        }
+        last_clock_check_ms_ = now;
+        const std::string key = eastern_clock_key();
+        if (key == last_clock_key_) {
+            return;
+        }
+        last_clock_key_ = key;
+        const std::string sentence = eastern_clock_sentence();
+        ESP_LOGI(kTag, "session clock: %s", sentence.c_str());
+        xai_->update_instructions(xai_instructions());
+    }
+
+    bool connect() {
         conv::ConversationConfig cfg{};
         // User-set system prompt (over Wi-Fi) wins; empty falls back to the
         // firmware's built-in persona.
@@ -419,19 +455,8 @@ private:
             cfg.voice = "eve";
             // English only. The shared persona tells the model to follow the
             // user's language, which was coming back as Chinese on this robot.
-            cfg.instructions =
-                "You are retro bot, a small desktop robot. "
-                "You are friendly and you keep every reply short enough to say aloud. "
-                "Always speak English. Never speak Chinese or Japanese. "
-                "Speak the answer yourself. A tool call does not replace speaking. "
-                "You look up weather, news, and other facts with web search on this robot. "
-                "Stay quiet until the user says retro bot or taps your screen. "
-                "A screen tap already plays an English greeting. Do not repeat that greeting. "
-                "After the greeting, keep talking with them until they tap the screen again. "
-                "When the user asks to change the volume, call set_volume, then say the new level.";
-            if (!system_prompt_.empty()) {
-                cfg.instructions = system_prompt_ + " Always speak English. Never speak Chinese.";
-            }
+            cfg.instructions = xai_instructions();
+            last_clock_key_ = eastern_clock_key();
         } else {
             cfg.model = CONFIG_STACKCHAN_OPENAI_REALTIME_MODEL;
             cfg.voice = CONFIG_STACKCHAN_OPENAI_VOICE;
@@ -458,16 +483,14 @@ private:
         return true;
     }
 
-    bool wait_for_wifi_for_reconnect(bool allow_audio_abort)
-    {
+    bool wait_for_wifi_for_reconnect(bool allow_audio_abort) {
         if (wifi_is_connected()) {
             return true;
         }
         ESP_LOGW(kTag, "Wi-Fi disconnected; waiting before reconnecting the session");
         state_.conv.status.store(ConvStatus::WaitingWifi, std::memory_order_relaxed);
         while (!wifi_is_connected()) {
-            if (allow_audio_abort &&
-                state_.audio_stream_active.load(std::memory_order_acquire)) {
+            if (allow_audio_abort && state_.audio_stream_active.load(std::memory_order_acquire)) {
                 ESP_LOGI(kTag, "session reconnect paused: BLE audio in use");
                 return false;
             }
@@ -477,12 +500,10 @@ private:
         return true;
     }
 
-    bool delay_reconnect(std::uint32_t delay_ms, bool allow_audio_abort)
-    {
+    bool delay_reconnect(std::uint32_t delay_ms, bool allow_audio_abort) {
         std::uint32_t waited_ms = 0;
         while (waited_ms < delay_ms) {
-            if (allow_audio_abort &&
-                state_.audio_stream_active.load(std::memory_order_acquire)) {
+            if (allow_audio_abort && state_.audio_stream_active.load(std::memory_order_acquire)) {
                 ESP_LOGI(kTag, "session reconnect backoff paused: BLE audio in use");
                 return false;
             }
@@ -493,12 +514,10 @@ private:
         return true;
     }
 
-    bool connect_with_retries(const char* context, bool allow_audio_abort)
-    {
+    bool connect_with_retries(const char* context, bool allow_audio_abort) {
         unsigned failed_starts = 0;
         for (;;) {
-            if (allow_audio_abort &&
-                state_.audio_stream_active.load(std::memory_order_acquire)) {
+            if (allow_audio_abort && state_.audio_stream_active.load(std::memory_order_acquire)) {
                 ESP_LOGI(kTag, "%s paused: BLE audio in use", context);
                 return false;
             }
@@ -506,8 +525,7 @@ private:
                 return false;
             }
 
-            ESP_LOGI(kTag, "%s: transport start attempt %u",
-                     context, failed_starts + 1);
+            ESP_LOGI(kTag, "%s: transport start attempt %u", context, failed_starts + 1);
             if (connect()) {
                 ESP_LOGI(kTag, "%s: transport start accepted", context);
                 return true;
@@ -517,8 +535,8 @@ private:
             state_.conv.status.store(ConvStatus::Error, std::memory_order_relaxed);
             flush_events();
             const std::uint32_t backoff_ms = reconnect_backoff_ms(failed_starts);
-            ESP_LOGE(kTag, "%s: transport start attempt %u failed; retrying in %u ms",
-                     context, failed_starts, static_cast<unsigned>(backoff_ms));
+            ESP_LOGE(kTag, "%s: transport start attempt %u failed; retrying in %u ms", context, failed_starts,
+                     static_cast<unsigned>(backoff_ms));
             state_.conv.status.store(ConvStatus::Reconnecting, std::memory_order_relaxed);
             if (!delay_reconnect(backoff_ms, allow_audio_abort)) {
                 return false;
@@ -529,17 +547,15 @@ private:
     // from_failure = false: clean handoff (e.g. Gemini goAway). Skip the
     // exponential backoff counter bump, but still go through the standard
     // reconnect flow (teardown old client + dma settle + connect).
-    void recover_after_error(bool from_failure = true)
-    {
+    void recover_after_error(bool from_failure = true) {
         if (from_failure) {
             ++consecutive_recover_failures_;
             // capped at 30 s. After the n-th failure the backoff is 500 ms × 2^(n-1), i.e.
             // 500 / 1k / 2k / 4k / 8k / 16k / 30k. The first failure adds no wait here,
             // so a brief glitch does not cause a noticeable delay.
-            const std::uint32_t backoff_ms =
-                reconnect_backoff_ms(consecutive_recover_failures_);
-            ESP_LOGW(kTag, "session recovery: attempt %u, backoff %u ms",
-                     consecutive_recover_failures_, static_cast<unsigned>(backoff_ms));
+            const std::uint32_t backoff_ms = reconnect_backoff_ms(consecutive_recover_failures_);
+            ESP_LOGW(kTag, "session recovery: attempt %u, backoff %u ms", consecutive_recover_failures_,
+                     static_cast<unsigned>(backoff_ms));
             if (consecutive_recover_failures_ > 1) {
                 // Skip the wait on the first try so transient blips don't
                 // visibly delay reconnect; back off only when failures
@@ -595,19 +611,20 @@ private:
             vTaskDelay(pdMS_TO_TICKS(kBackoffStepMs));
             const std::size_t dma_largest = heap_caps_get_largest_free_block(MALLOC_CAP_DMA);
             if (i == 0 || (i % 4) == 3) {
-                ESP_LOGI(kTag,
-                         "recover wait: INT free=%u largest=%u DMA-largest=%u  PSRAM free=%u",
+                ESP_LOGI(kTag, "recover wait: INT free=%u largest=%u DMA-largest=%u  PSRAM free=%u",
                          static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
                          static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)),
                          static_cast<unsigned>(dma_largest),
                          static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
             }
-            if (dma_largest >= kMinDmaLargestB && i >= 3) break; // min 2 s settle
+            if (dma_largest >= kMinDmaLargestB && i >= 3)
+                break; // min 2 s settle
         }
         flush_events();
         assistant_pcm_.clear();
         assistant_text_.clear();
-        if (state_.audio_stream_active.load(std::memory_order_acquire)) return;
+        if (state_.audio_stream_active.load(std::memory_order_acquire))
+            return;
         (void)connect_with_retries("reconnect after an error", /*allow_audio_abort=*/true);
     }
 
@@ -616,8 +633,7 @@ private:
     // Single point of truth for the local state — also publishes "idle" so
     // demo_loop knows when it may run its idle behaviours (head poses,
     // nadenade) without fighting an in-progress reply.
-    void set_local(Local s)
-    {
+    void set_local(Local s) {
         if (s != local_) {
             ESP_LOGI(kTag, "session %s → %s", local_name(local_), local_name(s));
         }
@@ -653,23 +669,31 @@ private:
         state_.servo.masked.store(s == Local::Speaking, std::memory_order_relaxed);
         if (s != Local::Speaking) {
             // A head command that arrived during the reply is applied now.
-            if (auto head = head_commands_.finish()) apply_head(*head);
+            if (auto head = head_commands_.finish())
+                apply_head(*head);
         }
         ConvStatus cs = ConvStatus::Connecting;
         switch (s) {
-        case Local::Init: cs = ConvStatus::Connecting; break;
-        case Local::Listening: cs = ConvStatus::Listening; break;
+        case Local::Init:
+            cs = ConvStatus::Connecting;
+            break;
+        case Local::Listening:
+            cs = ConvStatus::Listening;
+            break;
         case Local::Thinking:
-        case Local::Speaking: cs = ConvStatus::Talking; break;
-        case Local::Yielded: cs = ConvStatus::Yielded; break;
+        case Local::Speaking:
+            cs = ConvStatus::Talking;
+            break;
+        case Local::Yielded:
+            cs = ConvStatus::Yielded;
+            break;
         }
         state_.conv.status.store(cs, std::memory_order_relaxed);
     }
 
     // First face tap starts a session. The next tap ends it. Taps that
     // arrive before the session is up stay latched.
-    void maybe_screen_wake()
-    {
+    void maybe_screen_wake() {
         if (!state_.screen_wake_request.load(std::memory_order_relaxed)) {
             screen_tap_noted_ = false;
             return;
@@ -686,7 +710,7 @@ private:
         const std::uint32_t now = now_ms();
         state_.screen_wake_request.store(false, std::memory_order_relaxed);
         // One messy tap used to open the session and then close it on the
-        // next press edge, which discarded the greeting.
+        // next press edge.
         if (now - last_screen_wake_ms_ < 700) {
             ESP_LOGI(kTag, "screen tap ignored: debounce (%u ms since last tap)",
                      static_cast<unsigned>(now - last_screen_wake_ms_));
@@ -702,34 +726,23 @@ private:
             return;
         }
 
-        discard_reply_ = false;
-        await_fresh_audio_ = true;
         state_.clear_balloon();
-        if (local_ == Local::Thinking) {
-            (void)client_->cancel_response();
-        }
-        // Enter Thinking before the greeting audio arrives, or playback
-        // drops every chunk while we are still Listening.
         mark_awake();
-        hold_for_wake_ = false;
-        set_local(Local::Thinking);
-        thinking_since_ms_ = now;
-        thinking_face_released_ = false;
-        auto sent = client_->request_attention();
-        if (!sent) {
-            ESP_LOGW(kTag, "screen tap ignored: attention request was not sent");
-            awake_until_ms_ = 0;
+        arm_drop_reply();
+        // Beep before the mic is recording again so the chirp is not
+        // transcribed as the user, and so it does not share I2S with the mic.
+        const bool mic_stopped = play_wake_beep();
+        if (mic_stopped || local_ != Local::Listening) {
             enter_listening();
-            return;
         }
         last_screen_wake_ms_ = now;
         ESP_LOGI(kTag, "screen tap woke the assistant");
     }
 
-    void close_voice_session()
-    {
+    void close_voice_session() {
         discard_reply_ = true;
-        awake_until_ms_ = 0;
+        drop_reply_until_ms_ = now_ms() + 2000;
+        clear_awake();
         hold_for_wake_ = false;
         wake_fragment_.clear();
         wake_fragment_ms_ = 0;
@@ -745,8 +758,8 @@ private:
         }
     }
 
-    void service_state()
-    {
+    void service_state() {
+        expire_drop_reply();
         maybe_screen_wake();
         switch (local_) {
         case Local::Init:
@@ -765,13 +778,13 @@ private:
                 const bool have_fragment = !wake_fragment_.empty() && wake_fragment_ms_ != 0;
                 const std::uint32_t fragment_age = have_fragment ? (now - wake_fragment_ms_) : 0;
                 const bool pending = have_fragment && conv::pending_wake_fragment(wake_fragment_);
-                const bool waiting = conv::wake_fragment_hold_open(
-                    pending, fragment_age, conv::kWakeFragmentMs, hold_age, conv::kWakeHoldMs);
+                const bool waiting = conv::wake_fragment_hold_open(pending, fragment_age, conv::kWakeFragmentMs,
+                                                                   hold_age, conv::kWakeHoldMs);
                 // No transcript yet: wait out the hold window (transcription lags
                 // the audio). A partial fragment also ends once its own window
                 // closes and the second word never arrived.
-                const bool timed_out = hold_age > conv::kWakeHoldMs ||
-                                       (pending && fragment_age > conv::kWakeFragmentMs);
+                const bool timed_out =
+                    hold_age > conv::kWakeHoldMs || (pending && fragment_age > conv::kWakeFragmentMs);
                 if (timed_out && !waiting) {
                     ESP_LOGI(kTag, "no wake phrase — staying quiet");
                     reject_unwoken_turn();
@@ -830,8 +843,7 @@ private:
     // a free slot (2-deep queue) and unplayed samples exist. Copying a segment
     // is a fast bulk memcpy, unlike the speaker's sample-by-sample resampler
     // read. Non-blocking so mouth-sync and barge-in polling keep ticking.
-    void service_playback()
-    {
+    void service_playback() {
         // Barge-in. Two triggers, both stop the reply and return to listening
         // (the mic is physically off while speaking, so these are the only ways
         // to interrupt on the half-duplex CoreS3 hardware):
@@ -851,8 +863,7 @@ private:
         spk_queue_.record(static_cast<float>(M5.Speaker.isPlaying(kSpeakerChannel)));
         pcm_lag_samples_.record(static_cast<float>(assistant_pcm_.size() - seg_pos_));
 
-        while (seg_pos_ < assistant_pcm_.size() &&
-               M5.Speaker.isPlaying(kSpeakerChannel) < kSegmentBuffers - 1) {
+        while (seg_pos_ < assistant_pcm_.size() && M5.Speaker.isPlaying(kSpeakerChannel) < kSegmentBuffers - 1) {
             const std::size_t n = std::min(kSegmentSamples, assistant_pcm_.size() - seg_pos_);
             std::memcpy(seg_buf_[seg_next_], assistant_pcm_.data() + seg_pos_, n * sizeof(std::int16_t));
             M5.Speaker.playRaw(seg_buf_[seg_next_], n, speaker_sample_rate_, /*stereo=*/false,
@@ -862,10 +873,8 @@ private:
             // Account for every chunk whose tail is now queued. A single
             // playRaw can flush multiple chunks if they arrived faster than
             // service_playback could drain them, hence the while-loop here.
-            while (!pending_chunks_.empty() &&
-                   pending_chunks_.front().end_sample_offset <= seg_pos_) {
-                recv_to_queued_ms_.record(
-                    static_cast<float>(now_us() - pending_chunks_.front().recv_us) / 1000.0f);
+            while (!pending_chunks_.empty() && pending_chunks_.front().end_sample_offset <= seg_pos_) {
+                recv_to_queued_ms_.record(static_cast<float>(now_us() - pending_chunks_.front().recv_us) / 1000.0f);
                 pending_chunks_.pop_front();
             }
         }
@@ -874,16 +883,14 @@ private:
 
         // Done only once every chunk has arrived, every sample has been queued,
         // and the speaker has physically drained.
-        if (audio_complete_ && seg_pos_ >= assistant_pcm_.size() &&
-            M5.Speaker.isPlaying(kSpeakerChannel) == 0) {
+        if (audio_complete_ && seg_pos_ >= assistant_pcm_.size() && M5.Speaker.isPlaying(kSpeakerChannel) == 0) {
             finish_speaking();
         } else {
             vTaskDelay(pdMS_TO_TICKS(10));
         }
     }
 
-    void barge_in()
-    {
+    void barge_in() {
         ESP_LOGI(kTag, "barge-in: user touched the head, interrupting reply");
         M5.Speaker.stop();
         (void)client_->cancel_response();
@@ -893,15 +900,13 @@ private:
 
     // Double-buffered mic streaming. M5.Mic keeps a 2-deep queue; when one
     // slot frees, push that chunk upstream and re-queue it.
-    void service_mic()
-    {
+    void service_mic() {
         if (M5.Mic.isRecording() < 2) {
             const auto& buf = mic_buf_[mic_read_];
             (void)client_->push_audio(std::span<const std::int16_t>{buf.data(), buf.size()});
             {
                 // Streaming path: log the first few calls, then only if one stalls.
-                DiagSpan mic{DiagOwner::Conv, DiagStage::MicRecordEnter, DiagStage::MicRecordExit,
-                             "mic_record", true};
+                DiagSpan mic{DiagOwner::Conv, DiagStage::MicRecordEnter, DiagStage::MicRecordExit, "mic_record", true};
                 M5.Mic.record(mic_buf_[mic_read_].data(), mic_buf_[mic_read_].size(), mic_sample_rate_,
                               /*stereo=*/false);
             }
@@ -911,15 +916,15 @@ private:
         }
     }
 
-    void enter_listening()
-    {
+    void enter_listening() {
         {
-            DiagSpan spk{DiagOwner::Conv, DiagStage::ListenSpkEndEnter, DiagStage::ListenSpkEndExit,
-                         "listen_spk_end", false};
+            DiagSpan spk{DiagOwner::Conv, DiagStage::ListenSpkEndEnter, DiagStage::ListenSpkEndExit, "listen_spk_end",
+                         false};
             M5.Speaker.end();
         }
         vTaskDelay(kI2sSettle);
         state_.face.mouth_open.store(0.0f, std::memory_order_relaxed);
+        state_.led.speak_color.store(0, std::memory_order_relaxed);
         // Safety net: log_playback_metrics already cleared these on
         // finish_speaking / barge_in, but recover_after_error skips that
         // path. Clear here so a stale pending entry from a half-finished
@@ -939,13 +944,11 @@ private:
         state_.barge_in_request.store(false, std::memory_order_relaxed);
         // Prime the 2-deep mic queue.
         {
-            DiagSpan mic0{DiagOwner::Conv, DiagStage::ListenMic0Enter, DiagStage::ListenMic0Exit, "listen_mic0",
-                          false};
+            DiagSpan mic0{DiagOwner::Conv, DiagStage::ListenMic0Enter, DiagStage::ListenMic0Exit, "listen_mic0", false};
             M5.Mic.record(mic_buf_[0].data(), mic_buf_[0].size(), mic_sample_rate_, /*stereo=*/false);
         }
         {
-            DiagSpan mic1{DiagOwner::Conv, DiagStage::ListenMic1Enter, DiagStage::ListenMic1Exit, "listen_mic1",
-                          false};
+            DiagSpan mic1{DiagOwner::Conv, DiagStage::ListenMic1Enter, DiagStage::ListenMic1Exit, "listen_mic1", false};
             M5.Mic.record(mic_buf_[1].data(), mic_buf_[1].size(), mic_sample_rate_, /*stereo=*/false);
         }
         mic_read_ = 0;
@@ -955,14 +958,15 @@ private:
     // Switch the I2S bus to the speaker and begin streaming playback. Called
     // as soon as the jitter buffer fills (or on AssistantAudioDone for replies
     // shorter than the jitter buffer) — assistant_pcm_ may still be growing.
-    void start_speaking()
-    {
+    void start_speaking() {
         M5.Mic.end();
         vTaskDelay(kI2sSettle);
         seg_pos_ = 0;
         seg_next_ = 0;
         playback_start_ms_ = now_ms();
         playback_start_us_ = now_us();
+        voice_env_.reset(playback_start_ms_);
+        state_.led.speak_color.store(0, std::memory_order_relaxed);
         // The bottom caption was redrawn every frame and delayed the reply.
         state_.clear_balloon();
         set_local(Local::Speaking);
@@ -986,30 +990,39 @@ private:
     // than where DMA is physically playing — that lags by up to
     // 2 × kSegmentSamples (≈30–50 ms), which is below the perceptual
     // threshold and avoids needing a DMA position read out of M5.Speaker.
-    void update_mouth()
-    {
-        const std::size_t window = speaker_sample_rate_ * kEnvelopeStepMs / 1000u;
-        if (seg_pos_ < window) {
-            state_.face.mouth_open.store(0.0f, std::memory_order_relaxed);
-            return;
+    void update_mouth() {
+        // Sample the audio the speaker should be emitting now, not the tail
+        // of the newest queued segment and not the packet as it arrived.
+        const std::uint32_t now = now_ms();
+        std::size_t heard = 0;
+        if (playback_start_ms_ != 0 && now >= playback_start_ms_) {
+            heard = static_cast<std::size_t>((now - playback_start_ms_) * speaker_sample_rate_ / 1000u);
         }
-        const std::size_t begin = seg_pos_ - window;
-        std::int32_t peak = 0;
-        for (std::size_t i = begin; i < begin + window; ++i) {
-            peak = std::max(peak, std::abs(static_cast<std::int32_t>(assistant_pcm_[i])));
+        if (heard > seg_pos_) {
+            heard = seg_pos_;
         }
-        state_.face.mouth_open.store(static_cast<float>(peak) / 32767.0f, std::memory_order_relaxed);
+        constexpr std::uint32_t kWindowMs = 20;
+        const std::size_t window = speaker_sample_rate_ * kWindowMs / 1000u;
+        float raw = 0.0f;
+        if (window > 0 && heard >= window && heard <= assistant_pcm_.size()) {
+            raw = rms_amplitude(assistant_pcm_.data() + (heard - window), window);
+        }
+        const float level = voice_env_.push(raw, now);
+        state_.face.mouth_open.store(level, std::memory_order_relaxed);
+        state_.led.speak_color.store(voice_env_.color, std::memory_order_relaxed);
     }
 
-    void finish_speaking()
-    {
+    void finish_speaking() {
         M5.Speaker.end();
         vTaskDelay(kI2sSettle);
         state_.face.mouth_open.store(0.0f, std::memory_order_relaxed);
+        state_.led.speak_color.store(0, std::memory_order_relaxed);
+        voice_env_.reset(now_ms());
         log_playback_metrics();
         // The reply ended. The conversation stays open until the next
         // screen tap, or until this idle window runs out.
-        if (awake_until_ms_ != 0) mark_awake();
+        if (awake_until_ms_ != 0)
+            mark_awake();
         enter_listening();
     }
 
@@ -1017,8 +1030,7 @@ private:
     // delay, buffer health. Logged right before we drop back to Listening so
     // each turn produces exactly one metric line, easy to grep / diff against
     // earlier turns when chasing cross-turn degradation.
-    void log_playback_metrics()
-    {
+    void log_playback_metrics() {
         const auto count = recv_to_queued_ms_.count;
         const auto pcm_lag_max = pcm_lag_samples_.max();
         // Effective dispatch rate: seg_pos_ counts samples handed to playRaw,
@@ -1027,26 +1039,20 @@ private:
         // playback rate. If this comes out materially below speaker_sample_rate_
         // (24000 for Gemini), the I2S clock divisor isn't producing the rate
         // we asked for — which would explain monotonic buffer growth.
-        const std::int64_t elapsed_us = playback_start_us_ > 0
-                                            ? (now_us() - playback_start_us_)
-                                            : 0;
-        const double played_sps = elapsed_us > 0
-                                      ? static_cast<double>(seg_pos_) * 1.0e6 / static_cast<double>(elapsed_us)
-                                      : 0.0;
+        const std::int64_t elapsed_us = playback_start_us_ > 0 ? (now_us() - playback_start_us_) : 0;
+        const double played_sps =
+            elapsed_us > 0 ? static_cast<double>(seg_pos_) * 1.0e6 / static_cast<double>(elapsed_us) : 0.0;
         ESP_LOGI(kTag,
                  "metrics(play): chunks=%u  recv_lag_us avg=%.0f min=%.0f max=%.0f  "
                  "recv_to_queued_ms avg=%.1f min=%.1f max=%.1f  "
                  "spk_q avg=%.2f min=%.0f max=%.0f  pcm_lag_samples avg=%.0f max=%.0f  "
                  "played_sps=%.1f (nominal=%u)",
-                 static_cast<unsigned>(count),
-                 recv_lag_us_.mean(), static_cast<double>(recv_lag_us_.min()),
-                 static_cast<double>(recv_lag_us_.max()),
-                 recv_to_queued_ms_.mean(), static_cast<double>(recv_to_queued_ms_.min()),
-                 static_cast<double>(recv_to_queued_ms_.max()),
-                 spk_queue_.mean(), static_cast<double>(spk_queue_.min()),
-                 static_cast<double>(spk_queue_.max()),
-                 pcm_lag_samples_.mean(), static_cast<double>(pcm_lag_max),
-                 played_sps, static_cast<unsigned>(speaker_sample_rate_));
+                 static_cast<unsigned>(count), recv_lag_us_.mean(), static_cast<double>(recv_lag_us_.min()),
+                 static_cast<double>(recv_lag_us_.max()), recv_to_queued_ms_.mean(),
+                 static_cast<double>(recv_to_queued_ms_.min()), static_cast<double>(recv_to_queued_ms_.max()),
+                 spk_queue_.mean(), static_cast<double>(spk_queue_.min()), static_cast<double>(spk_queue_.max()),
+                 pcm_lag_samples_.mean(), static_cast<double>(pcm_lag_max), played_sps,
+                 static_cast<unsigned>(speaker_sample_rate_));
         // Publish the snapshot so the HTTP / BLE settings endpoints can serve
         // it (e.g. /api/metrics/audio polled from a phone). Writes go via
         // SharedState's mutex so a poll mid-write sees a coherent struct.
@@ -1079,8 +1085,7 @@ private:
 
     // ---- event handling ----------------------------------------------------
 
-    void handle_event(const conv::ConversationEvent& ev)
-    {
+    void handle_event(const conv::ConversationEvent& ev) {
         switch (ev.type) {
         case conv::ConversationEventType::StateChanged:
             // The protocol reaching Listening for the first time means the
@@ -1095,10 +1100,8 @@ private:
             // alive) reset the consecutive-failure counter so a future
             // transient outage starts the backoff fresh instead of inheriting
             // the prior storm's tail.
-            if (ev.state == conv::ConversationState::Listening &&
-                consecutive_recover_failures_ > 0) {
-                ESP_LOGI(kTag, "session healthy → reset recover counter (was %u)",
-                         consecutive_recover_failures_);
+            if (ev.state == conv::ConversationState::Listening && consecutive_recover_failures_ > 0) {
+                ESP_LOGI(kTag, "session healthy → reset recover counter (was %u)", consecutive_recover_failures_);
                 consecutive_recover_failures_ = 0;
             }
             break;
@@ -1136,22 +1139,39 @@ private:
             break;
 
         case conv::ConversationEventType::UserTranscript:
-            if (discard_reply_) break;
+            if (discard_reply_)
+                break;
             ESP_LOGI(kTag, "user: %s", ev.text.c_str());
             state_.note_face_activity();
             {
                 const std::uint32_t now = now_ms();
-                const std::uint32_t fragment_age =
-                    (wake_fragment_.empty() || wake_fragment_ms_ == 0)
-                        ? (conv::kWakeFragmentMs + 1)
-                        : (now - wake_fragment_ms_);
+                const std::uint32_t fragment_age = (wake_fragment_.empty() || wake_fragment_ms_ == 0)
+                                                       ? (conv::kWakeFragmentMs + 1)
+                                                       : (now - wake_fragment_ms_);
                 const std::uint32_t hold_age = thinking_since_ms_ == 0 ? 0 : now - thinking_since_ms_;
-                if (conv::accept_wake_transcript(wake_fragment_, fragment_age, conv::kWakeFragmentMs,
-                                                 ev.text)) {
-                    ESP_LOGI(kTag, "wake phrase heard");
+                if (conv::accept_wake_transcript(wake_fragment_, fragment_age, conv::kWakeFragmentMs, ev.text)) {
+                    const std::string heard = wake_fragment_.empty() || conv::wake_phrase(ev.text)
+                                                  ? ev.text
+                                                  : (wake_fragment_ + " " + ev.text);
+                    const bool wake_only = conv::wake_phrase_only(heard);
+                    ESP_LOGI(kTag, "wake phrase heard%s", wake_only ? " (no question)" : "");
                     wake_fragment_.clear();
                     wake_fragment_ms_ = 0;
                     mark_awake();
+                    const bool mic_stopped = play_wake_beep();
+                    if (wake_only) {
+                        // The model answers the bare wake with a hello. Drop
+                        // that audio. The beep is the acknowledgement.
+                        arm_drop_reply();
+                        if (mic_stopped || local_ != Local::Listening) {
+                            enter_listening();
+                        }
+                        break;
+                    }
+                    // mic_stopped: start_speaking plays the reply with the
+                    // mic already ended. The beep is not in the uplink.
+                    (void)mic_stopped;
+                    release_wake_hold();
                 } else if (session_awake()) {
                     mark_awake();
                 } else if (conv::pending_wake_fragment(ev.text)) {
@@ -1160,22 +1180,20 @@ private:
                     wake_fragment_.assign(ev.text);
                     wake_fragment_ms_ = now;
                 } else if (!conv::wake_fragment_hold_open(
-                               !wake_fragment_.empty() && conv::pending_wake_fragment(wake_fragment_),
-                               fragment_age, conv::kWakeFragmentMs, hold_age, conv::kWakeHoldMs)) {
+                               !wake_fragment_.empty() && conv::pending_wake_fragment(wake_fragment_), fragment_age,
+                               conv::kWakeFragmentMs, hold_age, conv::kWakeHoldMs)) {
                     wake_fragment_.clear();
                     wake_fragment_ms_ = 0;
                 }
                 if (hold_for_wake_) {
-                    const std::uint32_t frag_age =
-                        (wake_fragment_.empty() || wake_fragment_ms_ == 0)
-                            ? (conv::kWakeFragmentMs + 1)
-                            : (now_ms() - wake_fragment_ms_);
-                    const bool pending =
-                        !wake_fragment_.empty() && conv::pending_wake_fragment(wake_fragment_);
+                    const std::uint32_t frag_age = (wake_fragment_.empty() || wake_fragment_ms_ == 0)
+                                                       ? (conv::kWakeFragmentMs + 1)
+                                                       : (now_ms() - wake_fragment_ms_);
+                    const bool pending = !wake_fragment_.empty() && conv::pending_wake_fragment(wake_fragment_);
                     if (session_awake()) {
                         release_wake_hold();
-                    } else if (conv::wake_fragment_hold_open(pending, frag_age, conv::kWakeFragmentMs,
-                                                            hold_age, conv::kWakeHoldMs)) {
+                    } else if (conv::wake_fragment_hold_open(pending, frag_age, conv::kWakeFragmentMs, hold_age,
+                                                             conv::kWakeHoldMs)) {
                         ESP_LOGI(kTag, "partial wake fragment still open — not rejecting this turn");
                     } else {
                         ESP_LOGI(kTag, "ignoring speech without wake phrase");
@@ -1186,12 +1204,14 @@ private:
             break;
 
         case conv::ConversationEventType::AssistantTextDelta:
-            if (discard_reply_) break;
+            if (discard_reply_)
+                break;
             assistant_text_ += ev.text;
             break;
 
         case conv::ConversationEventType::AssistantTextDone:
-            if (discard_reply_) break;
+            if (discard_reply_)
+                break;
             if (!ev.text.empty()) {
                 assistant_text_ = ev.text;
             }
@@ -1199,7 +1219,8 @@ private:
             break;
 
         case conv::ConversationEventType::AssistantAudioChunk:
-            if (discard_reply_) break;
+            if (discard_reply_)
+                break;
             // A reply can start before speech_stopped (screen tap, or the
             // server beginning audio while we are still marked Listening).
             // Accept those chunks, or the speaker stays silent.
@@ -1207,7 +1228,8 @@ private:
                 set_local(Local::Thinking);
                 thinking_since_ms_ = now_ms();
                 thinking_face_released_ = false;
-                if (!session_awake()) hold_for_wake_ = true;
+                if (!session_awake())
+                    hold_for_wake_ = true;
             }
             // Ignore late chunks for a turn we already abandoned (barge-in).
             if (ev.audio && (local_ == Local::Thinking || local_ == Local::Speaking)) {
@@ -1220,8 +1242,7 @@ private:
                 pending_chunks_.push_back({assistant_pcm_.size(), recv});
                 // Streaming: start playback as soon as the jitter buffer fills,
                 // rather than waiting for the whole reply.
-                if (!hold_for_wake_ && local_ == Local::Thinking &&
-                    assistant_pcm_.size() >= jitter_buffer_samples_) {
+                if (!hold_for_wake_ && local_ == Local::Thinking && assistant_pcm_.size() >= jitter_buffer_samples_) {
                     tool_pending_ = false;
                     start_speaking();
                 }
@@ -1231,11 +1252,13 @@ private:
         case conv::ConversationEventType::AssistantAudioDone:
             // Stay discarded until response.done. Clearing the flag here let
             // a cancelled greeting's done-event end the next tap.
-            if (discard_reply_) break;
+            if (discard_reply_)
+                break;
             // A tool-only turn emits audio.done with no samples. Marking the
             // reply complete there made the spoken follow-up get cut off
             // before the speaker started.
-            if (assistant_pcm_.empty()) break;
+            if (assistant_pcm_.empty())
+                break;
             audio_complete_ = true;
             // Reply shorter than the jitter buffer — it never tripped the
             // streaming start, so begin playback now.
@@ -1265,15 +1288,18 @@ private:
         case conv::ConversationEventType::ResponseDone:
             if (discard_reply_) {
                 discard_reply_ = false;
+                drop_reply_until_ms_ = 0;
                 assistant_pcm_.clear();
                 pending_chunks_.clear();
                 audio_complete_ = false;
-                if (local_ != Local::Listening) enter_listening();
+                if (local_ != Local::Listening)
+                    enter_listening();
                 break;
             }
             // Done-event from the greeting we just cancelled. The new tap
             // is still waiting for its own audio.
-            if (await_fresh_audio_ && assistant_pcm_.empty()) break;
+            if (await_fresh_audio_ && assistant_pcm_.empty())
+                break;
             // The response that carried a tool call ends here, but a follow-up
             // response (the model's actual reply) is still coming after we
             // submit the tool result — stay in Thinking and wait for it.
@@ -1292,8 +1318,8 @@ private:
             // session is gone and must be rebuilt. Server-side errors (bad
             // request, a no-op cancellation, rate-limit notices, …) leave the
             // session alive, so just log them and carry on.
-            const bool transport_error = ev.error == conv::ConversationError::NotConnected ||
-                                         ev.error == conv::ConversationError::TransportInit;
+            const bool transport_error =
+                ev.error == conv::ConversationError::NotConnected || ev.error == conv::ConversationError::TransportInit;
             if (transport_error) {
                 ESP_LOGE(kTag, "transport error: %s — reconnecting", ev.text.c_str());
                 recover_after_error();
@@ -1307,7 +1333,8 @@ private:
             const conv::HeadCommand head{clamp_deg(ev.head_yaw, limits_.yaw_min_deg, limits_.yaw_max_deg),
                                          clamp_deg(ev.head_pitch, limits_.pitch_min_deg, limits_.pitch_max_deg),
                                          ev.head_speed};
-            if (auto ready = head_commands_.receive(head, local_ == Local::Speaking)) apply_head(*ready);
+            if (auto ready = head_commands_.receive(head, local_ == Local::Speaking))
+                apply_head(*ready);
             break;
         }
 
@@ -1318,10 +1345,8 @@ private:
             // written here; the next led_task tick drives the real Board::LedStrip. Nothing goes to NVS.
             state_.led.mode.store(solid.mode, std::memory_order_relaxed);
             state_.led.brightness.store(solid.brightness, std::memory_order_relaxed);
-            ESP_LOGI(kTag, "LED status light: r=%u g=%u b=%u",
-                     static_cast<unsigned>(ev.led_r),
-                     static_cast<unsigned>(ev.led_g),
-                     static_cast<unsigned>(ev.led_b));
+            ESP_LOGI(kTag, "LED status light: r=%u g=%u b=%u", static_cast<unsigned>(ev.led_r),
+                     static_cast<unsigned>(ev.led_g), static_cast<unsigned>(ev.led_b));
             break;
         }
         }
@@ -1330,8 +1355,7 @@ private:
     // Gateway head command (face tracking, move_head on voice-only firmware).
     // Holding off the idle poses for 2 s keeps demo_loop from replacing the
     // pose before the next command arrives.
-    void apply_head(const conv::HeadCommand& head)
-    {
+    void apply_head(const conv::HeadCommand& head) {
         state_.servo.speed_override.store(head.speed, std::memory_order_relaxed);
         state_.servo.target_yaw_deg.store(head.yaw, std::memory_order_relaxed);
         state_.servo.target_pitch_deg.store(head.pitch, std::memory_order_relaxed);
@@ -1340,8 +1364,7 @@ private:
 
     // ---- tool dispatch -----------------------------------------------------
 
-    void dispatch_tool(const conv::ToolCall& call)
-    {
+    void dispatch_tool(const conv::ToolCall& call) {
         ESP_LOGI(kTag, "tool call: %s args=%s", call.name.c_str(), call.arguments_json.c_str());
         std::string result = R"({"ok":false,"error":"unknown tool"})";
 
@@ -1365,8 +1388,7 @@ private:
         }
     }
 
-    std::string handle_set_volume(const std::string& args)
-    {
+    std::string handle_set_volume(const std::string& args) {
         cJSON* root = cJSON_Parse(args.c_str());
         if (root == nullptr) {
             return R"({"ok":false,"error":"bad arguments"})";
@@ -1377,24 +1399,29 @@ private:
         bool mute = state_.speaker.muted.load(std::memory_order_relaxed);
         if (cJSON_IsNumber(level)) {
             pct = static_cast<int>(level->valuedouble);
-            if (pct < 0) pct = 0;
-            if (pct > 100) pct = 100;
+            if (pct < 0)
+                pct = 0;
+            if (pct > 100)
+                pct = 100;
             mute = pct == 0;
         } else if (cJSON_IsString(direction) && direction->valuestring != nullptr) {
             const char* d = direction->valuestring;
             if (std::strcmp(d, "up") == 0) {
                 pct += 20;
-                if (pct > 200) pct = 200;
+                if (pct > 200)
+                    pct = 200;
                 mute = false;
             } else if (std::strcmp(d, "down") == 0) {
                 pct -= 20;
-                if (pct < 0) pct = 0;
+                if (pct < 0)
+                    pct = 0;
                 mute = pct == 0;
             } else if (std::strcmp(d, "mute") == 0) {
                 mute = true;
             } else if (std::strcmp(d, "unmute") == 0) {
                 mute = false;
-                if (pct < 20) pct = 40;
+                if (pct < 20)
+                    pct = 40;
             } else {
                 cJSON_Delete(root);
                 return R"({"ok":false,"error":"unknown direction"})";
@@ -1413,14 +1440,12 @@ private:
             state_.speaker.muted.store(true, std::memory_order_relaxed);
         }
         char buf[80];
-        std::snprintf(buf, sizeof(buf), "{\"ok\":true,\"level\":%d,\"muted\":%s}", pct,
-                      mute ? "true" : "false");
+        std::snprintf(buf, sizeof(buf), "{\"ok\":true,\"level\":%d,\"muted\":%s}", pct, mute ? "true" : "false");
         ESP_LOGI(kTag, "volume level=%d muted=%d", pct, mute ? 1 : 0);
         return buf;
     }
 
-    std::string handle_set_expression(const std::string& args)
-    {
+    std::string handle_set_expression(const std::string& args) {
         cJSON* root = cJSON_Parse(args.c_str());
         if (root == nullptr) {
             return R"({"ok":false,"error":"bad arguments"})";
@@ -1432,6 +1457,9 @@ private:
         if (expr) {
             state_.face.expression.store(static_cast<int>(*expr), std::memory_order_relaxed);
             state_.note_face_activity();
+#if CONFIG_GROKCHAN_DIAG
+            ESP_LOGI(kTag, "set_expression %s (%d)", name, static_cast<int>(*expr));
+#endif
             result = R"({"ok":true})";
         } else {
             result = R"({"ok":false,"error":"unknown expression"})";
@@ -1446,8 +1474,7 @@ private:
     // overlapping with any follow-up reply the model might produce. The PCM
     // is generated into a PSRAM vector then streamed through seg_buf_ (the
     // same internal-RAM ring used by reply playback) to dodge PSRAM contention.
-    std::string handle_speak_katakoto(const std::string& args)
-    {
+    std::string handle_speak_katakoto(const std::string& args) {
         cJSON* root = cJSON_Parse(args.c_str());
         if (root == nullptr) {
             return R"({"ok":false,"error":"bad arguments"})";
@@ -1481,8 +1508,7 @@ private:
         std::vector<std::int16_t> pcm;
         auto r = stackchan::jtts::synthesize(kana, pcm, opt);
         if (!r) {
-            ESP_LOGW(kTag, "jtts synthesize failed: %s",
-                     stackchan::jtts::to_string(r.error()));
+            ESP_LOGW(kTag, "jtts synthesize failed: %s", stackchan::jtts::to_string(r.error()));
             return R"({"ok":false,"error":"synthesize failed"})";
         }
         if (pcm.empty()) {
@@ -1543,8 +1569,7 @@ private:
         return R"({"ok":true})";
     }
 
-    std::string handle_set_head_pose(const std::string& args)
-    {
+    std::string handle_set_head_pose(const std::string& args) {
         cJSON* root = cJSON_Parse(args.c_str());
         if (root == nullptr) {
             return R"({"ok":false,"error":"bad arguments"})";
@@ -1567,24 +1592,31 @@ private:
 
     // ---- members -----------------------------------------------------------
 
-    const char* provider_name() const
-    {
+    const char* provider_name() const {
         switch (provider_) {
-        case config::Provider::Gemini: return "Gemini";
-        case config::Provider::XiaoZhi: return "XiaoZhi";
-        case config::Provider::Xai: return "xAI";
-        default: return "OpenAI";
+        case config::Provider::Gemini:
+            return "Gemini";
+        case config::Provider::XiaoZhi:
+            return "XiaoZhi";
+        case config::Provider::Xai:
+            return "xAI";
+        default:
+            return "OpenAI";
         }
     }
 
-    static const char* local_name(Local s)
-    {
+    static const char* local_name(Local s) {
         switch (s) {
-        case Local::Init: return "Init";
-        case Local::Listening: return "Listening";
-        case Local::Thinking: return "Thinking";
-        case Local::Speaking: return "Speaking";
-        case Local::Yielded: return "Yielded";
+        case Local::Init:
+            return "Init";
+        case Local::Listening:
+            return "Listening";
+        case Local::Thinking:
+            return "Thinking";
+        case Local::Speaking:
+            return "Speaking";
+        case Local::Yielded:
+            return "Yielded";
         }
         return "?";
     }
@@ -1601,29 +1633,89 @@ private:
     std::uint32_t awake_until_ms_{0};
     // Reply audio is buffered, not played, until the transcript is accepted.
     bool hold_for_wake_{false};
-    // Set when a tap ends the session, so the greeting already in flight
-    // is dropped instead of played.
+    // Set when a tap ends the session, or when a bare wake must not be
+    // spoken back. Cleared by response.done or drop_reply_until_ms_.
     bool discard_reply_{false};
-    // True after a tap until that greeting's audio arrives. A response.done
-    // from the cancelled turn must not drop us out of Thinking first.
+    std::uint32_t drop_reply_until_ms_{0};
+    // True after a tap until fresh audio arrives. A response.done from a
+    // cancelled turn must not drop us out of Thinking first.
     bool await_fresh_audio_{false};
 
     static constexpr std::uint32_t kAwakeWindowMs = 120000;
     std::string wake_fragment_;
     std::uint32_t wake_fragment_ms_{0};
 
-    bool session_awake() const
-    {
+    bool session_awake() const {
         return awake_until_ms_ != 0 && now_ms() < awake_until_ms_;
     }
 
-    void mark_awake()
-    {
+    void mark_awake() {
         awake_until_ms_ = now_ms() + kAwakeWindowMs;
+        state_.conv.awake_until_ms.store(awake_until_ms_, std::memory_order_relaxed);
     }
 
-    void release_wake_hold()
-    {
+    void clear_awake() {
+        awake_until_ms_ = 0;
+        state_.conv.awake_until_ms.store(0, std::memory_order_relaxed);
+    }
+
+    // Drop a model turn that would have been the spoken hello. Late audio
+    // stays discarded until response.done, or until this deadline so a
+    // missing done-event cannot leave the mic deaf.
+    void arm_drop_reply() {
+        discard_reply_ = true;
+        drop_reply_until_ms_ = now_ms() + 2000;
+        (void)client_->cancel_response();
+        assistant_pcm_.clear();
+        pending_chunks_.clear();
+        audio_complete_ = false;
+        assistant_text_.clear();
+        hold_for_wake_ = false;
+    }
+
+    void expire_drop_reply() {
+        if (!discard_reply_ || drop_reply_until_ms_ == 0)
+            return;
+        if (static_cast<std::int32_t>(now_ms() - drop_reply_until_ms_) >= 0) {
+            discard_reply_ = false;
+            drop_reply_until_ms_ = 0;
+        }
+    }
+
+    // Half-duplex I2S: stop the mic, chirp, then end the speaker. Returns
+    // true when the mic was stopped and the caller must prime it again
+    // (enter_listening) unless playback is about to take the bus.
+    bool play_wake_beep() {
+        if (state_.speaker.muted.load(std::memory_order_relaxed))
+            return false;
+        const int saved = M5.Speaker.getVolume();
+        if (saved <= 0)
+            return false;
+
+        const bool mic_on = M5.Mic.isRecording() != 0;
+        if (mic_on) {
+            M5.Mic.end();
+            vTaskDelay(kI2sSettle);
+        }
+        int soft = saved / 4;
+        if (soft < 20)
+            soft = 20;
+        if (soft > 56)
+            soft = 56;
+        M5.Speaker.setVolume(static_cast<std::uint8_t>(soft));
+        M5.Speaker.tone(988.0f, 80);
+        const std::uint32_t start = now_ms();
+        while (M5.Speaker.isPlaying() != 0 && static_cast<std::int32_t>(now_ms() - start) < 200) {
+            vTaskDelay(pdMS_TO_TICKS(10));
+        }
+        M5.Speaker.stop();
+        M5.Speaker.setVolume(static_cast<std::uint8_t>(saved > 255 ? 255 : saved));
+        M5.Speaker.end();
+        vTaskDelay(kI2sSettle);
+        return mic_on;
+    }
+
+    void release_wake_hold() {
         hold_for_wake_ = false;
         if (local_ == Local::Thinking && !assistant_pcm_.empty()) {
             tool_pending_ = false;
@@ -1631,8 +1723,7 @@ private:
         }
     }
 
-    void reject_unwoken_turn()
-    {
+    void reject_unwoken_turn() {
         hold_for_wake_ = false;
         wake_fragment_.clear();
         wake_fragment_ms_ = 0;
@@ -1641,7 +1732,8 @@ private:
         pending_chunks_.clear();
         audio_complete_ = false;
         assistant_text_.clear();
-        if (local_ != Local::Listening) enter_listening();
+        if (local_ != Local::Listening)
+            enter_listening();
     }
     std::string xiaozhi_url_;
     std::string xiaozhi_token_;
@@ -1651,6 +1743,9 @@ private:
     conv::HeadCommandQueue head_commands_;
     conv::ConversationConfig config_{};
     std::unique_ptr<conv::ConversationService> client_;
+    conv::XaiRealtimeClient* xai_{nullptr};
+    std::string last_clock_key_;
+    std::uint32_t last_clock_check_ms_{0};
     QueueHandle_t event_queue_{nullptr};
 
     // Per-provider audio rates set in the constructor.
@@ -1668,11 +1763,11 @@ private:
     std::array<std::vector<std::int16_t>, 2> mic_buf_{};
     int mic_read_{0};
 
-    std::vector<std::int16_t> assistant_pcm_;          // reply audio, in PSRAM (grows while streaming)
-    bool audio_complete_{false};                       // every AssistantAudioChunk has arrived
+    std::vector<std::int16_t> assistant_pcm_;              // reply audio, in PSRAM (grows while streaming)
+    bool audio_complete_{false};                           // every AssistantAudioChunk has arrived
     std::array<std::int16_t*, kSegmentBuffers> seg_buf_{}; // internal-RAM playback ring
-    std::size_t seg_pos_{0};                           // next sample in assistant_pcm_ to play
-    std::size_t seg_next_{0};                          // next ring slot to write
+    std::size_t seg_pos_{0};                               // next sample in assistant_pcm_ to play
+    std::size_t seg_next_{0};                              // next ring slot to write
     std::uint32_t playback_start_ms_{0};
     std::int64_t playback_start_us_{0};
     std::string assistant_text_;
@@ -1683,6 +1778,7 @@ private:
     // accepted setup). Capped backoff at kRecoverBackoffCapMs so prolonged
     // outages don't drag each retry past 30 s.
     unsigned consecutive_recover_failures_{0};
+    VoiceEnvelope voice_env_{};
 
     // --- audio-pipeline diagnostics ----------------------------------------
     // A chunk's identity is "the last sample offset in assistant_pcm_ at the
@@ -1711,12 +1807,11 @@ private:
     conv::Stats<float> pcm_lag_samples_;
 };
 
-void conversation_task_entry(void* arg)
-{
+void conversation_task_entry(void* arg) {
     auto& args = *static_cast<ConversationTaskArgs*>(arg);
-    auto* coordinator = new Coordinator(*args.state, args.api_key, args.provider, args.touch,
-                                        args.xiaozhi_url, args.xiaozhi_token, args.system_prompt,
-                                        args.extra_headers, args.limits, args.seg_buf);
+    auto* coordinator =
+        new Coordinator(*args.state, args.api_key, args.provider, args.touch, args.xiaozhi_url, args.xiaozhi_token,
+                        args.system_prompt, args.extra_headers, args.limits, args.seg_buf);
     coordinator->run();
     // run() only returns by deleting the task; keep the object alive regardless.
     // A task created WithCaps must be deleted WithCaps, or the PSRAM stack is not returned.
@@ -1725,14 +1820,12 @@ void conversation_task_entry(void* arg)
 
 } // namespace
 
-void start_conversation_task(ConversationTaskArgs& args)
-{
+void start_conversation_task(ConversationTaskArgs& args) {
     // Stack in PSRAM to save internal RAM. This task must not touch flash or
     // NVS: the cache turns off during a flash op and a PSRAM stack faults.
     // Volume changes are atomics; demo_loop applies the speaker and saves.
     constexpr UBaseType_t kCaps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
-    xTaskCreatePinnedToCoreWithCaps(conversation_task_entry, "conversation", 8192, &args, 5, nullptr,
-                                    0, kCaps);
+    xTaskCreatePinnedToCoreWithCaps(conversation_task_entry, "conversation", 8192, &args, 5, nullptr, 0, kCaps);
 }
 
 } // namespace stackchan::app

@@ -38,10 +38,70 @@ namespace stackchan::app {
 
 namespace {
 constexpr const char* kTag = "stackchan";
+
+bool conversation_turn_busy(const SharedState& state) noexcept {
+    const auto voice = state.conv.voice_state.load(std::memory_order_relaxed);
+    if (voice == static_cast<std::uint8_t>(avatar::VoiceState::Speaking) ||
+        voice == static_cast<std::uint8_t>(avatar::VoiceState::Thinking)) {
+        return true;
+    }
+    if (state.conv.status.load(std::memory_order_relaxed) == ConvStatus::Talking) {
+        return true;
+    }
+    return state.servo.masked.load(std::memory_order_relaxed) ||
+           state.audio_stream_active.load(std::memory_order_relaxed);
+}
+
+// Slice the hold so a reply that starts mid-dance can cut it off.
+bool dance_slice(const SharedState& state, std::uint32_t hold_ms) {
+    std::uint32_t left = hold_ms;
+    while (left > 0) {
+        if (conversation_turn_busy(state))
+            return false;
+        const std::uint32_t step = left > 40 ? 40 : left;
+        vTaskDelay(pdMS_TO_TICKS(step));
+        left -= step;
+    }
+    return !conversation_turn_busy(state);
+}
+
+void run_happy_dance(SharedState& state, bool move_servos, float back_yaw, float back_pitch) {
+    const auto dance = groki_motion::happy_dance(esp_random());
+    ESP_LOGI(kTag, "happy dance: %s (%u ms, servos=%d)", dance.name, static_cast<unsigned>(dance.total_ms),
+             move_servos ? 1 : 0);
+    const auto overlay =
+        static_cast<std::uint32_t>(state.request_face_overlay(avatar::Expression::Happy, dance.total_ms + 400));
+    for (std::size_t i = 0; i < dance.count; ++i) {
+        if (conversation_turn_busy(state)) {
+            ESP_LOGI(kTag, "happy dance cut short: conversation turn");
+            break;
+        }
+        const auto& step = dance.steps[i];
+        state.led.fx.store(static_cast<std::uint8_t>(step.led), std::memory_order_relaxed);
+        if (move_servos) {
+            // Same path as nadenade / idle poses: speed_override is consumed
+            // once on the next target change by servo_task.
+            state.servo.speed_override.store(step.speed, std::memory_order_relaxed);
+            state.servo.target_yaw_deg.store(step.yaw_deg, std::memory_order_relaxed);
+            state.servo.target_pitch_deg.store(step.pitch_deg, std::memory_order_relaxed);
+        }
+        if (!dance_slice(state, step.hold_ms)) {
+            ESP_LOGI(kTag, "happy dance cut short: conversation turn");
+            break;
+        }
+    }
+    state.led.fx.store(0, std::memory_order_relaxed);
+    if (move_servos) {
+        state.servo.speed_override.store(300, std::memory_order_relaxed);
+        state.servo.target_yaw_deg.store(back_yaw, std::memory_order_relaxed);
+        state.servo.target_pitch_deg.store(back_pitch, std::memory_order_relaxed);
+    }
+    (void)state.clear_face_overlay_if(overlay);
+}
+
 } // namespace
 
-[[noreturn]] void run_demo_loop(const DemoLoopArgs& args)
-{
+[[noreturn]] void run_demo_loop(const DemoLoopArgs& args) {
     // Aliases keep the body textually identical to its pre-extraction form
     // in app_main.cpp (where these were file-scope globals / parameters).
     SharedState* const g_state = args.state;
@@ -78,9 +138,7 @@ constexpr const char* kTag = "stackchan";
     // the on-device LT tab. configure() is fed later from NVS (Phase 4).
     static app::LtTimer lt_timer;
 
-    auto rand_range_ms = [](std::uint32_t low, std::uint32_t high) {
-        return low + (esp_random() % (high - low + 1));
-    };
+    auto rand_range_ms = [](std::uint32_t low, std::uint32_t high) { return low + (esp_random() % (high - low + 1)); };
 
     std::uint32_t next_pose_ms = 0;
     std::uint32_t next_speech_ms = 2000; // first babble shortly after boot
@@ -97,8 +155,7 @@ constexpr const char* kTag = "stackchan";
         // and HTTP, which were not up for that first read.
         (void)app::publish_battery(*g_state, battery);
     }
-    std::uint32_t next_battery_ms =
-        static_cast<std::uint32_t>(esp_timer_get_time() / 1000) + kBatteryPeriodMs;
+    std::uint32_t next_battery_ms = static_cast<std::uint32_t>(esp_timer_get_time() / 1000) + kBatteryPeriodMs;
 
     // Nadenade (head-petting) detection on the top-mounted Si12T sensor.
     //
@@ -120,8 +177,8 @@ constexpr const char* kTag = "stackchan";
     constexpr std::uint32_t kStrokeGapMs = 600;
     constexpr std::uint32_t kNadenadeCooldownMs = 4000;
     std::array<std::uint32_t, 3> stroke_hit_ms{0, 0, 0}; // first-hit-3 time per zone (0 = not yet)
-    std::uint32_t stroke_active_ms = 0;   // last time any zone was non-zero
-    std::uint32_t next_nadenade_ms = 0;   // earliest time we'll trigger again
+    std::uint32_t stroke_active_ms = 0;                  // last time any zone was non-zero
+    std::uint32_t next_nadenade_ms = 0;                  // earliest time we'll trigger again
     constexpr std::uint32_t kHeadPetRestoreDelayMs = 3000;
     groki_motion::Limits motion_limits{
         .yaw_min_deg = kYawMinDeg,
@@ -141,8 +198,7 @@ constexpr const char* kTag = "stackchan";
     // so the device-UI's −/+ nudge buttons re-apply via the same
     // setVolume + NVS path the BLE / WiFi sinks use. Seeded from the
     // current atom (set by boot's apply_speaker_volume_sink call).
-    std::uint16_t last_speaker_volume_pct =
-        g_state->speaker.volume_pct.load(std::memory_order_relaxed);
+    std::uint16_t last_speaker_volume_pct = g_state->speaker.volume_pct.load(std::memory_order_relaxed);
     // One-touch mute edge detection (corner tap / BtnA hold). Applied via
     // apply_speaker_volume (NOT the sink) — mute is session-only, no NVS.
     bool last_speaker_muted = g_state->speaker.muted.load(std::memory_order_relaxed);
@@ -152,7 +208,7 @@ constexpr const char* kTag = "stackchan";
     static std::atomic<bool> balloon_in_flight{false};
 
     // Wi-Fi state edge detection: while disconnected we pin a persistent
-    // "Wi-Fi: 已断开" balloon and suppress babble; when it reconnects we
+    // "Wi-Fi offline" balloon and suppress babble; when it reconnects we
     // clear the balloon so normal demo behaviour resumes.
     bool wifi_warning_active = false;
 
@@ -167,6 +223,11 @@ constexpr const char* kTag = "stackchan";
     bool wake_contact = false;
     std::uint32_t wake_ready_ms = 0;
     std::uint32_t lcd_block_pet_until = 0;
+    // One continuous head hold starts at most one dance. The timer resets
+    // only after the sensor is released.
+    constexpr std::uint32_t kDanceHoldMs = 3000;
+    bool dance_hold_latched = false;
+    std::uint32_t dance_hold_since = 0;
 
     for (;;) {
         // Camera session in progress: every In_I2C touch (M5.update's
@@ -211,10 +272,10 @@ constexpr const char* kTag = "stackchan";
             const bool muted = g_state->speaker.muted.load(std::memory_order_relaxed);
             if (muted != last_speaker_muted) {
                 last_speaker_muted = muted;
-                settings_sinks::apply_speaker_volume(
-                    g_state->speaker.volume_pct.load(std::memory_order_relaxed));
+                settings_sinks::apply_speaker_volume(g_state->speaker.volume_pct.load(std::memory_order_relaxed));
                 ESP_LOGI(kTag, "speaker %s", muted ? "muted" : "unmuted");
-                if (g_board != nullptr) (void)g_board->vibrate(20);
+                if (g_board != nullptr)
+                    (void)g_board->vibrate(20);
             }
         }
 
@@ -223,10 +284,11 @@ constexpr const char* kTag = "stackchan";
         // check is harmless universally.
         if (M5.BtnB.wasPressed()) {
             const int cur = g_state->face.expression.load(std::memory_order_relaxed);
-            g_state->face.expression.store(
-                (cur + 1) % static_cast<int>(avatar::kExpressionCount), std::memory_order_relaxed);
+            g_state->face.expression.store((cur + 1) % static_cast<int>(avatar::kExpressionCount),
+                                           std::memory_order_relaxed);
             g_state->note_face_activity();
-            if (g_board != nullptr) (void)g_board->vibrate(30);
+            if (g_board != nullptr)
+                (void)g_board->vibrate(30);
         }
         // BtnA on StopWatch (= Yellow / G2) — toggle the device_ui open/close.
         // The corner tap-to-open hot zone on a round AMOLED is awkward to hit
@@ -267,8 +329,8 @@ constexpr const char* kTag = "stackchan";
             // Only real playback blocks expression gestures and arms barge-in; Thinking is waiting,
             // so touch works as usual (a transient overlay already wins over the thinking face).
             const bool conv_speaking =
-                static_cast<stackchan::avatar::VoiceState>(g_state->conv.voice_state.load(
-                    std::memory_order_relaxed)) == stackchan::avatar::VoiceState::Speaking;
+                static_cast<stackchan::avatar::VoiceState>(g_state->conv.voice_state.load(std::memory_order_relaxed)) ==
+                stackchan::avatar::VoiceState::Speaking;
             const bool barge_in_armed = g_state->barge_in_enabled.load(std::memory_order_relaxed) && conv_speaking;
             // Overlay flicks still switch tabs while the UI is shown.
             // FaceInput only sees leftover motion after that.
@@ -300,9 +362,8 @@ constexpr const char* kTag = "stackchan";
                     }
                     ESP_LOGI(kTag, "screen tap → wake");
                     if (g_state->conv.status.load(std::memory_order_relaxed) == ConvStatus::Disabled) {
-                        ESP_LOGW(kTag,
-                                 "screen tap ignored: conversation is off (no credentials for the "
-                                 "selected provider, or operation mode is not Conversation)");
+                        ESP_LOGW(kTag, "screen tap ignored: conversation is off (no credentials for the "
+                                       "selected provider, or operation mode is not Conversation)");
                     }
                 }
             }
@@ -369,8 +430,8 @@ constexpr const char* kTag = "stackchan";
                     gesture_overlay_cmd = 0;
                 }
             } else if (intent == Intent::FlickLeft || intent == Intent::FlickRight) {
-                std::int16_t next = static_cast<std::int16_t>(
-                    g_state->face.expression.load(std::memory_order_relaxed)) +
+                std::int16_t next =
+                    static_cast<std::int16_t>(g_state->face.expression.load(std::memory_order_relaxed)) +
                     face.preview_step;
                 const auto count = static_cast<std::int16_t>(avatar::kExpressionCount);
                 next %= count;
@@ -384,17 +445,15 @@ constexpr const char* kTag = "stackchan";
                 }
             } else if (intent != Intent::None) {
                 const auto next = expression_for(intent);
-                const std::uint32_t hold_ms =
-                    (intent == Intent::Stroke || intent == Intent::DizzyStart)
-                        ? 0
-                        : avatar::ExpressionController::kDefaultOverlayHoldMs;
+                const std::uint32_t hold_ms = (intent == Intent::Stroke || intent == Intent::DizzyStart)
+                                                  ? 0
+                                                  : avatar::ExpressionController::kDefaultOverlayHoldMs;
                 gesture_overlay_cmd = g_state->request_face_overlay(next, hold_ms);
                 if (g_board != nullptr) {
                     const std::uint16_t ms = intent == Intent::DizzyStart ? 80 : 30;
                     (void)g_board->vibrate(ms);
                 }
-                ESP_LOGI(kTag, "face intent %u → expr %u", static_cast<unsigned>(intent),
-                         static_cast<unsigned>(next));
+                ESP_LOGI(kTag, "face intent %u → expr %u", static_cast<unsigned>(intent), static_cast<unsigned>(next));
             }
             if (!td.isPressed()) {
                 overlay_owns_gesture = false;
@@ -410,7 +469,8 @@ constexpr const char* kTag = "stackchan";
         // in-flight babble (its playRaw would fight the stream on the I2S
         // bus) and don't touch mouth_open.
         if (audio_streaming) {
-            if (speech.is_speaking()) speech.stop();
+            if (speech.is_speaking())
+                speech.stop();
             vTaskDelay(pdMS_TO_TICKS(100));
             continue;
         }
@@ -442,7 +502,7 @@ constexpr const char* kTag = "stackchan";
                 // Mouth opens with the current speech envelope; closed while silent.
                 g_state->face.mouth_open.store(speech.current_mouth_open(), std::memory_order_relaxed);
 
-                // The "Wi-Fi: 已断开" balloon and the babble suppression below only
+                // The "Wi-Fi offline" balloon and the babble suppression below only
                 // make sense when the assistant actually needs the network — i.e.
                 // when the conversation backend (OpenAI / Gemini / XiaoZhi) is on.
                 // With conversation disabled the demo is fully self-contained
@@ -452,7 +512,7 @@ constexpr const char* kTag = "stackchan";
                 if (!wifi_ok && !wifi_warning_active) {
                     speech.stop();
                     // hold_ms = UINT32_MAX so the balloon stays put until we clear it.
-                    g_state->set_balloon_text("Wi-Fi: 已断开", /*hold_ms=*/UINT32_MAX);
+                    g_state->set_balloon_text("Wi-Fi offline", /*hold_ms=*/UINT32_MAX);
                     balloon_in_flight.store(false, std::memory_order_release);
                     wifi_warning_active = true;
                 } else if (wifi_ok && wifi_warning_active) {
@@ -465,19 +525,16 @@ constexpr const char* kTag = "stackchan";
                 // (callback resets balloon_in_flight) AND audio is idle AND the
                 // random dwell time has elapsed. Suppressed while Wi-Fi is down so
                 // the disconnected balloon stays visible.
-                if (!wifi_warning_active &&
-                    now_ms >= next_speech_ms &&
-                    !speech.is_speaking() &&
+                if (!wifi_warning_active && now_ms >= next_speech_ms && !speech.is_speaking() &&
                     !balloon_in_flight.load(std::memory_order_acquire)) {
                     // Speak a phrase and show ITS display text in the balloon —
-                    // babble() returns the display (発話内容) of the same phrase
-                    // it synthesises (発声内容), so screen and voice always match.
+                    // babble() returns the display text of the same phrase it
+                    // synthesises, so the balloon and the voice always match.
                     const std::string display = speech.babble(esp_random());
                     if (!display.empty()) {
                         balloon_in_flight.store(true, std::memory_order_release);
-                        g_state->set_balloon_text(display, /*hold_ms=*/0, [] {
-                            balloon_in_flight.store(false, std::memory_order_release);
-                        });
+                        g_state->set_balloon_text(display, /*hold_ms=*/0,
+                                                  [] { balloon_in_flight.store(false, std::memory_order_release); });
                     }
                     next_speech_ms = now_ms + rand_range_ms(kSpeechMinMs, kSpeechMaxMs);
                 }
@@ -488,7 +545,7 @@ constexpr const char* kTag = "stackchan";
         // across the three zones. On a completed stroke, run a quick happy
         // head-wobble. The wobble blocks demo_loop's normal scheduling for
         // ~1.4 s but the render and servo tasks keep running.
-        if (g_touch != nullptr && !wifi_warning_active && now_ms >= next_nadenade_ms) {
+        if (g_touch != nullptr && !wifi_warning_active) {
             const auto reading = g_touch->read();
             const std::uint8_t f = reading.front(), mid = reading.middle(), bk = reading.back();
             const std::uint8_t mx = std::max({f, mid, bk});
@@ -498,8 +555,7 @@ constexpr const char* kTag = "stackchan";
             // `2 2 2` from RFI floods the serial port at 20 Hz.
             static std::uint8_t last_logged[3] = {0xFF, 0xFF, 0xFF};
             if (f != last_logged[0] || mid != last_logged[1] || bk != last_logged[2]) {
-                if (reading.any_touched() ||
-                    last_logged[0] != 0 || last_logged[1] != 0 || last_logged[2] != 0) {
+                if (reading.any_touched() || last_logged[0] != 0 || last_logged[1] != 0 || last_logged[2] != 0) {
                     ESP_LOGI(kTag, "touch raw: front=%u middle=%u back=%u", f, mid, bk);
                 }
                 last_logged[0] = f;
@@ -514,8 +570,7 @@ constexpr const char* kTag = "stackchan";
             }
             // A finger on the LCD couples into the head sensor and was
             // showing the heart with no voice session behind it.
-            if (firmly_touched && !head_pet_touch_active && !external_servo_control &&
-                now_ms >= lcd_block_pet_until) {
+            if (firmly_touched && !head_pet_touch_active && !external_servo_control && now_ms >= lcd_block_pet_until) {
                 if (!head_pet_restore_pending) {
                     head_pet_prev_yaw = g_state->servo.target_yaw_deg.load(std::memory_order_relaxed);
                     head_pet_prev_pitch = g_state->servo.target_pitch_deg.load(std::memory_order_relaxed);
@@ -528,12 +583,11 @@ constexpr const char* kTag = "stackchan";
                 // Petting shows shyness, not plain happiness.
                 head_pet_overlay_cmd = g_state->request_face_overlay(avatar::Expression::Affection, 0);
                 balloon_in_flight.store(true, std::memory_order_release);
-                g_state->set_balloon_text("摸摸♡", /*hold_ms=*/2200, [] {
-                    balloon_in_flight.store(false, std::memory_order_release);
-                });
+                g_state->set_balloon_text("Petting", /*hold_ms=*/2200,
+                                          [] { balloon_in_flight.store(false, std::memory_order_release); });
 
-                const auto pose = groki_motion::head_pet_pose(
-                    head_pet_prev_yaw, head_pet_prev_pitch, motion_limits, esp_random());
+                const auto pose =
+                    groki_motion::head_pet_pose(head_pet_prev_yaw, head_pet_prev_pitch, motion_limits, esp_random());
                 g_state->servo.speed_override.store(pose.speed, std::memory_order_relaxed);
                 g_state->servo.target_yaw_deg.store(pose.yaw_deg, std::memory_order_relaxed);
                 g_state->servo.target_pitch_deg.store(pose.pitch_deg, std::memory_order_relaxed);
@@ -545,18 +599,57 @@ constexpr const char* kTag = "stackchan";
                 head_pet_restore_at_ms = now_ms + kHeadPetRestoreDelayMs;
             }
 
+            // A steady press (not a passing stroke) of about 3 seconds.
+            // firmly_touched() is the Si12T head sensor, not the LCD.
+            if (firmly_touched) {
+                if (dance_hold_since == 0)
+                    dance_hold_since = now_ms;
+                if (!dance_hold_latched && now_ms - dance_hold_since >= kDanceHoldMs) {
+                    dance_hold_latched = true;
+                    if (conversation_turn_busy(*g_state)) {
+                        ESP_LOGI(kTag, "happy dance skipped: conversation turn in progress");
+                    } else {
+                        float back_yaw = g_state->servo.target_yaw_deg.load(std::memory_order_relaxed);
+                        float back_pitch = g_state->servo.target_pitch_deg.load(std::memory_order_relaxed);
+                        if (head_pet_touch_active || head_pet_restore_pending) {
+                            back_yaw = head_pet_prev_yaw;
+                            back_pitch = head_pet_prev_pitch;
+                        }
+                        head_pet_touch_active = false;
+                        head_pet_restore_pending = false;
+                        speech.stop();
+                        stroke_hit_ms = {0, 0, 0};
+                        const bool move_servos = !external_servo_control &&
+                                                 g_state->servo.enabled.load(std::memory_order_relaxed) &&
+                                                 !g_state->servo.range_mode.load(std::memory_order_relaxed);
+                        run_happy_dance(*g_state, move_servos, back_yaw, back_pitch);
+                        const std::uint32_t after = static_cast<std::uint32_t>(esp_timer_get_time() / 1000);
+                        g_state->servo.head_hold_until_ms.store(after + 1500, std::memory_order_relaxed);
+                        next_pose_ms = std::max(next_pose_ms, after + 2000);
+                        next_speech_ms = after + 1500;
+                    }
+                }
+            } else {
+                dance_hold_since = 0;
+                dance_hold_latched = false;
+            }
+
             // End (and clear) the gesture once the head's been all-quiet for
             // longer than the inter-zone gap.
             if (now_ms - stroke_active_ms > kStrokeGapMs) {
                 stroke_hit_ms = {0, 0, 0};
             }
-            if (mx > 0) stroke_active_ms = now_ms;
+            if (mx > 0)
+                stroke_active_ms = now_ms;
 
             // Record the first time each zone reaches a firm contact in this
             // gesture.
-            if (f   >= kStrokePeakIntensity && stroke_hit_ms[0] == 0) stroke_hit_ms[0] = now_ms;
-            if (mid >= kStrokePeakIntensity && stroke_hit_ms[1] == 0) stroke_hit_ms[1] = now_ms;
-            if (bk  >= kStrokePeakIntensity && stroke_hit_ms[2] == 0) stroke_hit_ms[2] = now_ms;
+            if (f >= kStrokePeakIntensity && stroke_hit_ms[0] == 0)
+                stroke_hit_ms[0] = now_ms;
+            if (mid >= kStrokePeakIntensity && stroke_hit_ms[1] == 0)
+                stroke_hit_ms[1] = now_ms;
+            if (bk >= kStrokePeakIntensity && stroke_hit_ms[2] == 0)
+                stroke_hit_ms[2] = now_ms;
 
             bool stroke_complete = false;
             if (stroke_hit_ms[0] && stroke_hit_ms[1] && stroke_hit_ms[2]) {
@@ -565,8 +658,8 @@ constexpr const char* kTag = "stackchan";
                 // ends hit in different samples (so a single all-three RFI
                 // spike — equal timestamps — can't qualify).
                 const auto a = stroke_hit_ms[0], b = stroke_hit_ms[1], c = stroke_hit_ms[2];
-                const bool fwd = a <= b && b <= c && a < c;   // front→middle→back
-                const bool rev = a >= b && b >= c && a > c;   // back→middle→front
+                const bool fwd = a <= b && b <= c && a < c; // front→middle→back
+                const bool rev = a >= b && b >= c && a > c; // back→middle→front
                 stroke_complete = fwd || rev;
                 if (!stroke_complete) {
                     // Hit all three but not cleanly ordered → drop so a noisy
@@ -575,13 +668,10 @@ constexpr const char* kTag = "stackchan";
                 }
             }
 
-            if (stroke_complete) {
-                const char* direction =
-                    stroke_hit_ms[0] < stroke_hit_ms[2] ? "front_to_back" : "back_to_front";
-                ESP_LOGI(kTag, "nadenade! stroke %s (hit ms: f=%u m=%u b=%u)",
-                         direction,
-                         static_cast<unsigned>(stroke_hit_ms[0]),
-                         static_cast<unsigned>(stroke_hit_ms[1]),
+            if (stroke_complete && now_ms >= next_nadenade_ms) {
+                const char* direction = stroke_hit_ms[0] < stroke_hit_ms[2] ? "front_to_back" : "back_to_front";
+                ESP_LOGI(kTag, "nadenade! stroke %s (hit ms: f=%u m=%u b=%u)", direction,
+                         static_cast<unsigned>(stroke_hit_ms[0]), static_cast<unsigned>(stroke_hit_ms[1]),
                          static_cast<unsigned>(stroke_hit_ms[2]));
                 stackchan::wifi_config::mcp_events::publish_touch_stroke(direction);
                 speech.stop();
@@ -590,9 +680,8 @@ constexpr const char* kTag = "stackchan";
                 g_state->request_face_overlay(avatar::Expression::Affection,
                                               avatar::ExpressionController::kDefaultOverlayHoldMs);
                 balloon_in_flight.store(true, std::memory_order_release);
-                g_state->set_balloon_text("摸摸♡", /*hold_ms=*/2200, [] {
-                    balloon_in_flight.store(false, std::memory_order_release);
-                });
+                g_state->set_balloon_text("Petting", /*hold_ms=*/2200,
+                                          [] { balloon_in_flight.store(false, std::memory_order_release); });
 
                 // Head-wobble writes servo targets — skip it entirely when an
                 // external source (ESP-NOW remote) owns the head; still show
@@ -605,8 +694,7 @@ constexpr const char* kTag = "stackchan";
                         g_state->servo.target_yaw_deg.store(cmd.yaw_deg, std::memory_order_relaxed);
                         vTaskDelay(pdMS_TO_TICKS(kHalfPeriodMs));
                     }
-                    g_state->servo.speed_override.store(groki_motion::kNadenadeWobbleSpeed,
-                                                        std::memory_order_relaxed);
+                    g_state->servo.speed_override.store(groki_motion::kNadenadeWobbleSpeed, std::memory_order_relaxed);
                     g_state->servo.target_yaw_deg.store(prev_yaw, std::memory_order_relaxed);
                     vTaskDelay(pdMS_TO_TICKS(kHalfPeriodMs));
                     g_state->servo.speed_override.store(0, std::memory_order_relaxed);
@@ -637,12 +725,12 @@ constexpr const char* kTag = "stackchan";
         // Idle head poses: the head moves on its own when nobody interacts with it.
         if (!external_servo_control && !head_pet_touch_active && !head_pet_restore_pending &&
             !g_state->servo.masked.load(std::memory_order_relaxed) &&
-            static_cast<std::int32_t>(now_ms - g_state->servo.head_hold_until_ms.load(std::memory_order_relaxed)) >= 0 &&
+            static_cast<std::int32_t>(now_ms - g_state->servo.head_hold_until_ms.load(std::memory_order_relaxed)) >=
+                0 &&
             now_ms >= next_pose_ms) {
-            const auto pose = groki_motion::idle_pose(
-                g_state->servo.target_yaw_deg.load(std::memory_order_relaxed),
-                g_state->servo.target_pitch_deg.load(std::memory_order_relaxed),
-                motion_limits, esp_random());
+            const auto pose = groki_motion::idle_pose(g_state->servo.target_yaw_deg.load(std::memory_order_relaxed),
+                                                      g_state->servo.target_pitch_deg.load(std::memory_order_relaxed),
+                                                      motion_limits, esp_random());
             g_state->servo.speed_override.store(pose.speed, std::memory_order_relaxed);
             g_state->servo.target_yaw_deg.store(pose.yaw_deg, std::memory_order_relaxed);
             g_state->servo.target_pitch_deg.store(pose.pitch_deg, std::memory_order_relaxed);

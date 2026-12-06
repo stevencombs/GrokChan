@@ -1,7 +1,7 @@
 # Project-build-level Kconfig for the Groki Bot firmware (main component).
 #
 # Currently only the Phase 1+2 QR scanner test trigger lives here. Once Phase
-# 3 lands (device_ui タブから start_qr_scan を呼ぶ) this entry will be removed
+# 3 lands (device_ui tab calls start_qr_scan) this entry will be removed
 # — it's only a temporary boot-time switch for bring-up.
 
 menu "Stack-chan QR scanner (Phase 1+2 test)"
@@ -69,6 +69,15 @@ menu "Stack-chan feature gates"
             M5.update. Use it to tell a silent USB-Serial-JTAG console from
             a hang or a hidden reboot. Default off; sdkconfig.defaults.cores3
             turns it on. Turn off to drop the task and the extra logs.
+
+    config GROKCHAN_LED_PROBE
+        bool "Boot LED pin probe (white flash on each candidate)"
+        depends on GROKCHAN_DIAG
+        default n
+        help
+            At boot, hold the PY32 strip and GPIO9, GPIO2, and GPIO17 at
+            bright white for 1.5 seconds each and log which pin is being
+            tried. Off by default: the body LEDs are the PY32 strip.
 
     config STACKCHAN_ESPNOW_REMOTE_ENABLED
         bool "Enable ESP-NOW remote-control receiver mode"

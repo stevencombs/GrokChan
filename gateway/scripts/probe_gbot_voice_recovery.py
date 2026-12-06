@@ -87,7 +87,7 @@ async def run(args):
             await wait_until(lambda: proxy.connected)
             await wait_until(lambda: proxy.health_snapshot()["successful_checks"] > 0)
             first = await proxy.speak_text(
-                "自动恢复测试正常。", session_id="probe", prompt_audio_frames=[]
+                "Automatic recovery check passed.", session_id="probe", prompt_audio_frames=[]
             )
             summary["after_initial_failure"] = {
                 key: first.get(key) for key in ("ok", "frames_sent", "provider")
@@ -99,7 +99,7 @@ async def run(args):
                 and proxy.health_snapshot()["reconnect_attempts"] > previous_attempts
             ))
             second = await proxy.speak_text(
-                "连接中断后已自动恢复。", session_id="probe", prompt_audio_frames=[]
+                "Reconnected automatically after the drop.", session_id="probe", prompt_audio_frames=[]
             )
             summary["after_socket_close"] = {
                 key: second.get(key) for key in ("ok", "frames_sent", "provider")

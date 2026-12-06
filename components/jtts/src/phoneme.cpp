@@ -17,9 +17,10 @@ FormantFrame silent_frame(float f0) {
     return s;
 }
 
-// prenasal_zero_hz > 0 のとき、後続モーラが「ん」なので母音末尾 ~30 ms で
-// nasal を 0→0.5 に立ち上げる (先行母音の鼻音化。ん への移行でスペクトルが
-// 急変するのを防ぎ、自然な渡りになる)。値は後続の鼻音ゼロ周波数。
+// When prenasal_zero_hz > 0 the next mora is the moraic nasal, so the last
+// ~30 ms of the vowel ramps nasal from 0 to 0.5 (the vowel nasalises ahead of
+// the nasal, which avoids a hard spectral jump). The value is the following
+// nasal-zero frequency.
 void add_cv_segments(Consonant c, Vowel v, bool palatalized, bool devoiced, float mora_ms,
                      float f0, float prenasal_zero_hz, std::vector<Segment>& out) {
     FormantFrame vowel = vowel_frame(v, palatalized);

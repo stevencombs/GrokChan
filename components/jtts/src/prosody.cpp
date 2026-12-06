@@ -8,23 +8,24 @@ namespace stackchan::jtts::internal {
 
 namespace {
 
-// F0 輪郭のパラメータ。東京式アクセント句の「句頭で立ち上がり、句中は
-// ゆるやかに下がり (declination)、文末で大きく落ちる」形の近似。単語ごとの
-// アクセント核は辞書なしには分からないので、句レベルの形だけ与える。
-// 平坦な F0 は「音の列」を「発話」として知覚させる手掛かりを欠くため、
-// この形を与えるだけで聞き取りの負荷が下がる。
-constexpr float kRiseMs = 130.0f;       // 句頭上昇の長さ
-constexpr float kRiseStart = 0.90f;     // 立ち上がり開始の倍率
-constexpr float kPeak = 1.05f;          // 上昇のピーク倍率
-constexpr float kPreFall = 0.94f;       // 文末降下が始まる時点の倍率 (漸降の終点)
-constexpr float kFallMs = 280.0f;       // 終端からこの時間で最終降下
-constexpr float kFallRatio = 0.78f;     // 最終降下の相対倍率 (kPreFall に掛かる)
+// F0 contour parameters. An approximation of a Tokyo accent phrase: it rises
+// at the start, declines gently through the phrase, and falls hard at the end.
+// Without a dictionary the per-word accent nucleus is unknown, so only the
+// phrase-level shape is applied. A flat F0 gives the ear no cue that a string
+// of sounds is an utterance, and this shape alone makes it easier to follow.
+constexpr float kRiseMs = 130.0f;       // length of the rise at the start of the phrase
+constexpr float kRiseStart = 0.90f;     // scale at the start of the rise
+constexpr float kPeak = 1.05f;          // scale at the peak of the rise
+constexpr float kPreFall = 0.94f;       // scale where the final fall starts (end of the decline)
+constexpr float kFallMs = 280.0f;       // the final fall takes this long, measured from the end
+constexpr float kFallRatio = 0.78f;     // relative scale of the final fall (applied to kPreFall)
 
 }  // namespace
 
 ProsodyCurve::ProsodyCurve(float total_ms) : total_ms_(total_ms) {
-    // 短い発話では区間をスケールする: 上昇は総長の 1/4 まで、最終降下は
-    // 総長の 1/2 まで。1 モーラの発話でも rise→fall の山なり輪郭になる。
+    // Short utterances scale the regions: the rise is at most a quarter of
+    // the total, the final fall at most half. Even a one-mora utterance gets
+    // a rise-then-fall arch.
     rise_ms_ = std::min(kRiseMs, total_ms * 0.25f);
     fall_ms_ = std::min(kFallMs, total_ms * 0.50f);
     fall_start_ms_ = total_ms - fall_ms_;

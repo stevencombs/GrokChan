@@ -41,7 +41,7 @@ void init_resident(stackchan::board::Board& board);
 // Register the HTTP capture + register-access sinks (wifi_config_service).
 // No-op unless init_resident succeeded — /api/status's has_camera flag
 // derives from this registration, which is how the web UI decides to show
-// the 撮影 section.
+// the Capture section.
 void register_sinks(SharedState& state);
 
 } // namespace stackchan::app::camera_service

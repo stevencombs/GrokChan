@@ -332,11 +332,11 @@ async def test_ciniml_client_full_conversation_round_trip():
         async def send_device_binary(self, data: bytes) -> bool:
             self.uplink_frames.append(data)
             # One scripted conversation turn, xiaozhi dialect.
-            await self._send_to_device(json.dumps({"type": "stt", "text": "你好"}))
+            await self._send_to_device(json.dumps({"type": "stt", "text": "Hello"}))
             await self._send_to_device(json.dumps({"type": "llm", "emotion": "happy"}))
             await self._send_to_device(json.dumps({"type": "tts", "state": "start"}))
             await self._send_to_device(
-                json.dumps({"type": "tts", "state": "sentence_start", "text": "你好呀"})
+                json.dumps({"type": "tts", "state": "sentence_start", "text": "Hi there"})
             )
             await self._send_to_device(b"\x4f\x50\x55\x53-fake-downlink-opus")
             await self._send_to_device(json.dumps({"type": "tts", "state": "stop"}))
@@ -390,13 +390,13 @@ async def test_ciniml_client_full_conversation_round_trip():
             # 5. downlink control + audio, xiaozhi dialect
             # (Impl::parse_control / Impl::handle_tts).
             stt = json.loads(await asyncio.wait_for(ws.recv(), timeout=5.0))
-            assert stt == {"type": "stt", "text": "你好"}
+            assert stt == {"type": "stt", "text": "Hello"}
             llm = json.loads(await asyncio.wait_for(ws.recv(), timeout=5.0))
             assert llm == {"type": "llm", "emotion": "happy"}
             tts_start = json.loads(await asyncio.wait_for(ws.recv(), timeout=5.0))
             assert tts_start == {"type": "tts", "state": "start"}
             sentence = json.loads(await asyncio.wait_for(ws.recv(), timeout=5.0))
-            assert sentence == {"type": "tts", "state": "sentence_start", "text": "你好呀"}
+            assert sentence == {"type": "tts", "state": "sentence_start", "text": "Hi there"}
             audio = await asyncio.wait_for(ws.recv(), timeout=5.0)
             assert isinstance(audio, bytes) and audio
             tts_stop = json.loads(await asyncio.wait_for(ws.recv(), timeout=5.0))
@@ -765,7 +765,7 @@ async def test_external_hook_client_can_call_speak(manager, monkeypatch):
                     "jsonrpc": "2.0",
                     "id": 8,
                     "method": "tools/call",
-                    "params": {"name": "speak", "arguments": {"text": "你好", "emotion": "happy"}},
+                    "params": {"name": "speak", "arguments": {"text": "Hello", "emotion": "happy"}},
                 },
             }))
 

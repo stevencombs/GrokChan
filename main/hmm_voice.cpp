@@ -22,8 +22,8 @@ constexpr char kMagic[4] = {'H', 'V', 'O', 'X'};
 
 struct Header {
     char magic[4];
-    std::uint32_t size;   // データ部のバイト数
-    std::uint32_t crc32;  // データ部の CRC32 (esp_crc32_le, seed 0xFFFFFFFF)
+    std::uint32_t size;   // payload size in bytes
+    std::uint32_t crc32;  // payload CRC32 (esp_crc32_le, seed 0xFFFFFFFF)
     std::uint32_t reserved;
 };
 static_assert(sizeof(Header) == 16);
@@ -51,7 +51,7 @@ void unmap() {
     }
 }
 
-// ヘッダを読んで妥当ならデータ部サイズを返す (0 = 無し/壊れ)。
+// Read the header and return the payload size when it is valid (0 = missing or corrupt).
 std::uint32_t read_header(const esp_partition_t* part) {
     Header h;
     if (esp_partition_read(part, 0, &h, sizeof(h)) != ESP_OK) return 0;
@@ -60,7 +60,7 @@ std::uint32_t read_header(const esp_partition_t* part) {
     return h.size;
 }
 
-// パーティションのデータ部を mmap して jtts に登録する。
+// mmap the partition payload and register it with jtts.
 bool map_and_load(const esp_partition_t* part, std::uint32_t size, bool check_crc) {
     unmap();
     const void* p = nullptr;
@@ -113,12 +113,12 @@ const char* store(std::span<const std::uint8_t> data) {
     const esp_partition_t* part = find_partition();
     if (part == nullptr) return "no voice partition on this board";
     if (data.size() > part->size - sizeof(Header)) return "voice too large for partition";
-    // ざっくり検証: .htsvoice は "[GLOBAL]" で始まるテキスト ヘッダを持つ
+    // Quick check: a .htsvoice starts with a text header "[GLOBAL]".
     if (data.size() < 16 || std::memcmp(data.data(), "[GLOBAL]", 8) != 0) {
         return "not a .htsvoice image";
     }
 
-    // 書き込み中は旧イメージを参照させない (mmap を先に解除)
+    // Do not keep the old image mapped across the write (unmap first).
     jtts::set_hmm_voice({});
     unmap();
 
@@ -152,7 +152,7 @@ const char* clear() {
     unmap();
     const esp_partition_t* part = find_partition();
     if (part != nullptr) {
-        // ヘッダ セクタだけ消せば無効になる
+        // Erasing the header sector is enough to invalidate the image.
         esp_partition_erase_range(part, 0, part->erase_size);
     }
     ESP_LOGI(kTag, "HMM voice cleared");

@@ -1,34 +1,22 @@
-# hts_bench — HMM ボコーダ高速化の検証ループ
+# hts_bench — harness for speeding up the HMM vocoder
 
-実機リフラッシュを繰り返さずに MLSA ボコーダの最適化を回すためのハーネス。
+A harness for trying MLSA vocoder optimizations without reflashing the device on every iteration.
 
-## 使い方
+## Usage
 
 ```sh
 tools/hts_bench/run.sh <voice.htsvoice> <labels.lab>
 ```
 
-3 つの検証を一度に回す:
+It runs three checks at once:
 
-1. **正しさ (ホスト)**: components/hts_engine を x86 でビルドして WAV を生成、
-   基準ハッシュ / 基準 WAV とのスペクトル差を出す。最適化が数値を壊していない
-   ことを bit / スペクトルで確認。SIMD 等を入れる場合も、PC 向け intrinsic で
-   同じ経路をシミュレートできる (esp32s3 の madd.s は `a*b+c` に等価)。
-2. **命令スケジューリング (S3 逆アセンブル)**: xtensa-esp32s3 ツールチェインで
-   -O3 -ffast-math コンパイルし、HTS_Vocoder_synthesize を objdump。madd.s の
-   依存連鎖 (ストール) が減ったかを目視。FPU 命令数もカウント。
-3. **サイクル計測 (実機)**: 実機の `jtts-hmm: synth N ms` ログが最終真値
-   (QEMU はサイクル非正確なので不採用)。ハーネスとは別に必要時のみ 1 回焼く。
+1. **Correctness (host)**: build `components/hts_engine` for x86, generate a WAV, and report the spectral difference against a reference hash or reference WAV. Confirms the optimization did not change the numbers, by bits and by spectrum. SIMD can be simulated with host intrinsics on the same path (esp32s3 `madd.s` is equivalent to `a*b+c`).
+2. **Instruction scheduling (S3 disassembly)**: compile with the xtensa-esp32s3 toolchain at `-O3 -ffast-math` and objdump `HTS_Vocoder_synthesize`. Check by eye whether `madd.s` dependency chains (stalls) got shorter. FPU instruction counts are included.
+3. **Cycle measurement (device)**: the device log line `jtts-hmm: synth N ms` is the real number (QEMU cycle counts are not accurate, so they are not used). Flash once, separately from this harness, only when that measurement is needed.
 
-## 背景 (2026-07-08)
+## Background (2026-07-08)
 
-- gprof: `HTS_Vocoder_synthesize` が合成時間の 93.6%。48kHz で全サンプルを回し
-  16kHz へ 1/3 デシメーションしている。
-- ①レート削減 (48→16/24kHz、α ワープ) は**品質不成立** (フォルマント位置は
-  保存されるが包絡が ~4.7dB 変形、聴取で不明瞭)。透過には本格スペクトル
-  リサンプル (sp2mgc) が要り重すぎる → 不採用。
-- ②MLSA 内側ループの FPU レイテンシ隠蔽: per-sample MLSA が依存連鎖で
-  ストールしている (逆アセンブルで確認)。mlsadf2 が独立状態で mlsafir を
-  PADEORDER 回呼ぶので、その独立チェーンをインターリーブして隠す。
-- 除外: 固定小数点 SIMD (PIE) は前回検討で不成立、M系列ノイズは HTS_EMBEDDED
-  で既に安価。
+- gprof: `HTS_Vocoder_synthesize` is 93.6% of synthesis time. It runs every sample at 48 kHz and decimates by 3 down to 16 kHz.
+- (1) Cutting the rate (48 kHz to 16/24 kHz, with alpha warping) did **not** hold quality. Formant positions survive, but the envelope warps by about 4.7 dB and listening tests were unclear. A proper spectral resample (`sp2mgc`) would be transparent and is too heavy, so this was rejected.
+- (2) Hide FPU latency in the inner MLSA loop. Per-sample MLSA stalls on a dependency chain (confirmed in the disassembly). `mlsadf2` calls `mlsafir` `PADEORDER` times on independent state, so those independent chains are interleaved to hide the stalls.
+- Left out: fixed-point SIMD (PIE) was rejected in an earlier look. M-sequence noise is already cheap under `HTS_EMBEDDED`.

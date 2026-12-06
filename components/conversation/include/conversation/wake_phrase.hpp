@@ -53,6 +53,43 @@ inline bool wake_phrase(std::string_view text) {
     return contains_word("bot");
 }
 
+// The transcript is a wake and nothing else ("retro bot", "hey retro bot").
+// "retro bot, what time is it" is a real request and is not wake-only.
+inline bool wake_phrase_only(std::string_view text) {
+    if (!wake_phrase(text))
+        return false;
+    std::string compact;
+    compact.reserve(text.size());
+    for (unsigned char c : text) {
+        if (c >= 'A' && c <= 'Z')
+            c = static_cast<unsigned char>(c - 'A' + 'a');
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
+            compact.push_back(static_cast<char>(c));
+    }
+    if (compact == "retrobot" || compact == "heyretrobot")
+        return true;
+
+    std::string token;
+    bool extra = false;
+    auto flush = [&]() {
+        if (token.empty())
+            return;
+        if (token != "hey" && token != "retro" && token != "bot" && token != "retrobot")
+            extra = true;
+        token.clear();
+    };
+    for (unsigned char c : text) {
+        if (c >= 'A' && c <= 'Z')
+            c = static_cast<unsigned char>(c - 'A' + 'a');
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
+            token.push_back(static_cast<char>(c));
+        else
+            flush();
+    }
+    flush();
+    return !extra;
+}
+
 // First half of a split wake phrase. Not itself a wake, but the next
 // transcript can still complete it ("retro" + "bot", "hey retro" + "bot").
 inline bool pending_wake_fragment(std::string_view text) {

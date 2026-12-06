@@ -114,12 +114,13 @@ void set_board_kind(std::uint8_t kind);
 using AvatarBytecodeSink = std::function<bool(const std::uint8_t* data, std::size_t len)>;
 void set_avatar_bytecode_sink(AvatarBytecodeSink sink);
 
-// 単位連結 TTS の音声 DB (.jvox):
-//   POST /api/voice-db        — body = .jvox (ADPCM 推奨)。sink が検証 +
-//                               NVS 保存 + live ロード。戻り値 nullptr = 成功、
-//                               それ以外は静的エラーメッセージ (400 で返す)。
-//   POST /api/voice-db/clear  — data=nullptr / len=0 で呼ばれる (削除)。
-//   GET  /api/voice-db        — status getter の内容を JSON で返す。
+// Unit-selection TTS voice DB (.jvox):
+//   POST /api/voice-db        — body = .jvox (ADPCM preferred). The sink
+//                               validates, saves to NVS, and live-loads.
+//                               nullptr means success; anything else is a
+//                               static error string (returned as 400).
+//   POST /api/voice-db/clear  — called with data=nullptr / len=0 (delete).
+//   GET  /api/voice-db        — JSON from the status getter.
 using VoiceDbSink = std::function<const char*(const std::uint8_t* data, std::size_t len)>;
 struct VoiceDbStatus {
     bool loaded = false;
@@ -130,16 +131,16 @@ using VoiceDbStatusGetter = std::function<VoiceDbStatus()>;
 void set_voice_db_sink(VoiceDbSink sink);
 void set_voice_db_status_getter(VoiceDbStatusGetter getter);
 
-// HMM 合成の .htsvoice ボイス (16 MB flash ボードの voice パーティション):
-//   POST /api/hmm-voice        — body = .htsvoice。sink が検証 + flash 保存 +
-//                                live ロード。nullptr = 成功。
-//   POST /api/hmm-voice/clear  — data=nullptr / len=0 で呼ばれる (削除)。
-//   GET  /api/hmm-voice        — status getter の内容を JSON で返す。
+// .htsvoice for HMM synthesis (voice partition on 16 MB flash boards):
+//   POST /api/hmm-voice        — body = .htsvoice. The sink validates, saves
+//                                to flash, and live-loads. nullptr = success.
+//   POST /api/hmm-voice/clear  — called with data=nullptr / len=0 (delete).
+//   GET  /api/hmm-voice        — JSON from the status getter.
 using HmmVoiceSink = std::function<const char*(const std::uint8_t* data, std::size_t len)>;
 struct HmmVoiceStatus {
     bool loaded = false;
     std::uint32_t stored_bytes = 0;
-    std::uint32_t capacity = 0;  // 0 = voice パーティションなし
+    std::uint32_t capacity = 0;  // 0 = no voice partition
 };
 using HmmVoiceStatusGetter = std::function<HmmVoiceStatus()>;
 void set_hmm_voice_sink(HmmVoiceSink sink);

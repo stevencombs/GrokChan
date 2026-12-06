@@ -24,6 +24,9 @@ public:
 
     void set_event_callback(EventCallback cb) override;
     tl::expected<void, ConversationError> start(const ConversationConfig& config) override;
+    // Replace the persona and send session.update when the socket is up.
+    // Used to give the model the synced US Eastern date and time.
+    void update_instructions(std::string instructions);
     void stop() override;
     tl::expected<void, ConversationError> push_audio(std::span<const std::int16_t> pcm) override;
     tl::expected<void, ConversationError> commit_audio() override;

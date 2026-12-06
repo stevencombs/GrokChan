@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Kenta IDA <fuga@fugafuga.org>
 // SPDX-License-Identifier: BSL-1.0
 //
-// gen_formant_t1: フォルマント合成 tranche 1 (鼻音ゼロ / 破裂音 VOT /
-// 摩擦音整形) の検聴用ミニマルペア WAV を generated/ に書き出す。
-// engine=Formant を明示 (Auto のフォールバック経路に依存しない)。
+// gen_formant_t1: write minimal-pair WAVs for listening to formant tranche 1
+// (nasal zero, stop VOT, frication shaping) under generated/.
+// engine=Formant is set explicitly (does not depend on Auto's fallback).
 //
 // Usage: gen_formant_t1 <output-dir>
 

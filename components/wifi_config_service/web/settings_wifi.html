@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="ja">
+<html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Stack-chan 設定 (Wi-Fi)</title>
+<title>Stack-chan Settings (Wi-Fi)</title>
 <style>
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
   body {
@@ -341,8 +341,8 @@
 </head>
 <body>
 <div class="card">
-  <h1>🤖 Stack-chan 設定 (Wi-Fi)</h1>
-  <p class="subtitle">HTTP 経由で Wi-Fi と API キーを設定します</p>
+  <h1>🤖 Stack-chan Settings (Wi-Fi)</h1>
+  <p class="subtitle">Set Wi-Fi and API keys over HTTP</p>
 
   <div id="ap-banner" hidden style="
        background:#fff3cd;
@@ -353,27 +353,27 @@
        border-radius:6px;
        font-size:0.9rem;
        line-height:1.4;">
-    <strong>⚠ SoftAP プロビジョニング モード</strong> — Wi-Fi <strong>STA が未接続</strong>です。
-    このページは device 自身の AP <code>http://192.168.4.1/</code> 経由で表示されており、
-    <em>認証パスワードは一時的に無効化</em> されています (物理ボタンで AP を有効化
-    した ≒ 本体アクセス済み)。まず「接続」タブで家庭 Wi-Fi の SSID / パスワードを
-    設定 → 保存 &amp; 再起動してください。ファームを更新する場合は、STA 未接続では
-    リリース取得 (device side fetch) が使えないため、「メンテ」タブの
-    <strong>ローカル ファイル アップロード</strong> を使用してください。
+    <strong>⚠ SoftAP provisioning mode</strong> — Wi-Fi <strong>STA is not connected</strong>.
+    This page is served by the device's own AP at <code>http://192.168.4.1/</code>,
+    and the <em>password is temporarily disabled</em> (the AP was turned on with the
+    physical button, so you already have the device). On the Connection tab, set your
+    home Wi-Fi SSID and password, then Save and restart. To update firmware while STA
+    is down, device-side release fetch will not work, so use
+    <strong>local file upload</strong> on the Maintenance tab.
   </div>
 
   <div class="page-header">
     <div class="status-bar" style="flex:1 1 auto;margin:0">
       <span class="dot" id="http-dot"></span>
-      <span id="http-label">状態取得中…</span>
+      <span id="http-label">Loading status…</span>
       <span class="dot" id="wifi-dot" style="margin-left:0.75rem"></span>
       <span id="wifi-label">Wi-Fi: —</span>
       <span class="flags">
-        <span class="flag" id="flag-ssid" title="SSID 設定済み">S</span>
-        <span class="flag" id="flag-pass" title="Password 設定済み">P</span>
-        <span class="flag" id="flag-key"  title="OpenAI key 設定済み">K</span>
-        <span class="flag" id="flag-en"   title="OpenAI 有効">O</span>
-        <span class="flag" id="flag-gkey" title="Gemini key 設定済み">G</span>
+        <span class="flag" id="flag-ssid" title="SSID set">S</span>
+        <span class="flag" id="flag-pass" title="Password set">P</span>
+        <span class="flag" id="flag-key"  title="OpenAI key set">K</span>
+        <span class="flag" id="flag-en"   title="OpenAI enabled">O</span>
+        <span class="flag" id="flag-gkey" title="Gemini key set">G</span>
         <span class="flag" id="flag-prov" title="Provider = Gemini">P</span>
       </span>
     </div>
@@ -382,632 +382,633 @@
       <span class="key" style="margin-left:0.6rem">Board</span><span class="val" id="hdr-board">—</span>
     </div>
     <div class="actions">
-      <button id="btn-refresh" type="button">状態を再取得</button>
-      <button id="btn-apply" type="button">保存 &amp; 再起動</button>
+      <button id="btn-refresh" type="button">Refresh status</button>
+      <button id="btn-apply" type="button">Save and restart</button>
     </div>
   </div>
 
   <p class="instructions">
-    ℹ️ タブを切り替えて設定 → <strong>保存 &amp; 再起動</strong> で確定。
-    接続後、即反映する項目 (アバター DSL / LT) は個別ボタンが付いています。
+    ℹ️ Change settings in the tabs, then <strong>Save and restart</strong> to keep them.
+    Items that apply immediately (avatar DSL / LT) have their own buttons.
   </p>
 
   <nav class="tabs" role="tablist">
-    <button data-tab="conn"   class="active" role="tab">接続</button>
-    <button data-tab="avatar"             role="tab">アバター</button>
-    <button data-tab="audio"              role="tab">音声</button>
-    <button data-tab="chat"               role="tab">会話</button>
-    <button data-tab="device"             role="tab">デバイス</button>
-    <button data-tab="maint"              role="tab">メンテ</button>
+    <button data-tab="conn"   class="active" role="tab">Connection</button>
+    <button data-tab="avatar"             role="tab">Avatar</button>
+    <button data-tab="audio"              role="tab">Audio</button>
+    <button data-tab="chat"               role="tab">Conversation</button>
+    <button data-tab="device"             role="tab">Device</button>
+    <button data-tab="maint"              role="tab">Maintenance</button>
   </nav>
 
-  <!-- ===== 接続 ===== -->
+  <!-- ===== Connection ===== -->
   <section class="tab-panel active" data-tab="conn">
   <div class="device-info" id="device-info">
     <div class="row"><span class="key">Firmware</span><span class="val" id="dis-fw">—</span></div>
     <div class="row"><span class="key">ESP-IDF</span><span class="val" id="dis-idf">—</span></div>
     <div class="row"><span class="key">IP</span><span class="val" id="dis-ip">—</span></div>
-    <div class="row"><span class="key">基板</span><span class="val" id="dis-board">—</span></div>
-    <div class="row" id="dis-battery-row"><span class="key">バッテリー</span><span class="val" id="dis-battery">—</span></div>
+    <div class="row"><span class="key">Board</span><span class="val" id="dis-board">—</span></div>
+    <div class="row" id="dis-battery-row"><span class="key">Battery</span><span class="val" id="dis-battery">—</span></div>
   </div>
 
-  <h2 class="section-title" style="margin-top:0.5rem">動作モード</h2>
+  <h2 class="section-title" style="margin-top:0.5rem">Operating mode</h2>
   <p class="hint" style="margin-bottom:0.5rem">
-    Stack-chan の主な振る舞いを 3 つから選びます。「会話応答」は OpenAI / Gemini /
-    XiaoZhi のいずれかで会話、「JTTS ランダム発話」は音声のアイドル発話のみ、
-    「マイクでリップシンク」はマイク入力に合わせて口だけ動かします。
-    保存後の再起動で切替わります。
+    Choose how Stack-chan behaves from three main modes. Conversation talks through
+    OpenAI, Gemini, or XiaoZhi. Idle chatter only speaks while idle.
+    Mic lip sync only moves the mouth with the microphone.
+    The change takes effect after you save and restart.
   </p>
   <select id="operation-mode">
-    <option value="2">会話応答 (Conversation)</option>
-    <option value="1">JTTS ランダム発話 (JttsRandom)</option>
-    <option value="0">マイクでリップシンク (MicLipSync)</option>
+    <option value="2">Conversation</option>
+    <option value="1">Idle chatter (JttsRandom)</option>
+    <option value="0">Mic lip sync (MicLipSync)</option>
   </select>
 
   <label for="ssid">Wi-Fi SSID</label>
   <input type="text" id="ssid" maxlength="32" placeholder="MyNetwork">
-  <p class="hint">空欄のままにすると現在の値を変更しません</p>
+  <p class="hint">Leave blank to keep the current value</p>
 
-  <label for="password">Wi-Fi パスワード</label>
-  <input type="password" id="password" maxlength="64" placeholder="（変更しない場合は空欄）">
+  <label for="password">Wi-Fi password</label>
+  <input type="password" id="password" maxlength="64" placeholder="(leave blank to keep)">
 
-  <h2 class="section-title" style="margin-top:0.5rem">デバイス名 (BLE / mDNS)</h2>
+  <h2 class="section-title" style="margin-top:0.5rem">Device name (BLE / mDNS)</h2>
   <p class="hint" style="margin-bottom:0.5rem">
-    BLE アドバタイズ名と mDNS ホスト名のもとになります。空欄なら自動生成 (Stackchan-XXXXXX)。
-    mDNS は英数字とハイフンに丸められます。保存後の再起動で反映。
+    Used as the base for the BLE advertising name and the mDNS host name. Leave blank to generate one automatically (Stackchan-XXXXXX).
+    mDNS keeps only letters, digits, and hyphens. Takes effect after you save and restart.
   </p>
-  <label for="device-name">デバイス名</label>
-  <input type="text" id="device-name" maxlength="24" placeholder="（空欄で自動）">
+  <label for="device-name">Device name</label>
+  <input type="text" id="device-name" maxlength="24" placeholder="(leave blank for automatic)">
 
-  <h2 class="section-title" style="margin-top:0.5rem">パスワード認証</h2>
+  <h2 class="section-title" style="margin-top:0.5rem">Password protection</h2>
   <p class="hint" style="margin-bottom:0.5rem">
-    設定すると、この設定ページ (WiFi) と BLE の両方で認証が必要になります。
-    空欄を保存すると認証なし (現状互換) に戻ります。HTTP は Basic Auth（即時反映・
-    再起動不要）、BLE は暗号鍵に混入されるため次回接続時に反映。
+    When set, both this Wi-Fi settings page and Bluetooth require the password.
+    Saving a blank password turns authentication off again. HTTP uses Basic Auth and
+    applies immediately, with no restart. Bluetooth mixes the password into the key,
+    so it applies the next time you connect.
   </p>
-  <label for="auth-password">パスワード <span id="auth-password-state" class="hint" style="font-weight:normal"></span></label>
+  <label for="auth-password">Password <span id="auth-password-state" class="hint" style="font-weight:normal"></span></label>
   <div style="display:flex;gap:0.4rem;align-items:stretch">
-    <input type="password" id="auth-password" maxlength="64" placeholder="（変更しない場合は空欄）" style="flex:1 1 auto">
-    <button type="button" id="btn-auth-password-clear" class="danger" title="認証なしに戻す">クリア</button>
+    <input type="password" id="auth-password" maxlength="64" placeholder="(leave blank to keep)" style="flex:1 1 auto">
+    <button type="button" id="btn-auth-password-clear" class="danger" title="Remove the password">Clear</button>
   </div>
   </section><!-- /tab-panel "conn" -->
 
-  <!-- ===== アバター ===== -->
+  <!-- ===== Avatar ===== -->
   <section class="tab-panel" data-tab="avatar">
     <div id="avatar-dsl-section">
-      <h2 class="section-title">顔描画 DSL (Avatar)</h2>
+      <h2 class="section-title">Face drawing DSL (Avatar)</h2>
       <p class="hint" style="margin-bottom:0.5rem">
-        アバターの顔の描画ロジックを Lua 風 DSL で書いて、ブラウザ内でバイトコード化
-        → 実機に送信して即時反映します。NVS に保存されるので再起動後も維持。
-        <a href="/avatar_dsl.html" target="_blank" rel="noopener" style="white-space:nowrap">文法ガイド</a>
-        ／
+        Write the avatar face's drawing logic in a Lua-like DSL. The browser compiles it
+        to bytecode and sends it to the robot, where it takes effect immediately. It is saved
+        in NVS, so it stays after a restart.
+        <a href="/avatar_dsl.html" target="_blank" rel="noopener" style="white-space:nowrap">Syntax guide</a>
+        /
         <a href="https://github.com/sefuzhou770801-hub/groki-bot/blob/main/assets/default_face.avdsl"
-           target="_blank" rel="noopener" style="white-space:nowrap">デフォルト顔ソース</a>
+           target="_blank" rel="noopener" style="white-space:nowrap">Default face source</a>
       </p>
       <textarea id="dsl-src" spellcheck="false" autocomplete="off"
                 autocapitalize="off" autocorrect="off"></textarea>
-      <div id="dsl-msg">DSL コンパイラ未起動</div>
+      <div id="dsl-msg">DSL compiler not started</div>
       <div class="dsl-btnrow">
-        <button type="button" class="primary" id="btn-dsl-send">コンパイル &amp; 送信</button>
-        <select id="dsl-preset" class="secondary" title="プリセットを選ぶとソースを読込んで実機に送信"
+        <button type="button" class="primary" id="btn-dsl-send">Compile and send</button>
+        <select id="dsl-preset" class="secondary" title="Choosing a preset loads its source and sends it to the robot"
                 style="flex:1 1 auto;padding:.45rem;font-size:.85rem;background:#e0e0e0;
                        color:#333;border:1px solid #bbb;border-radius:6px;cursor:pointer">
         </select>
-        <button type="button" class="danger" id="btn-dsl-reset">実機をデフォルトに戻す</button>
+        <button type="button" class="danger" id="btn-dsl-reset">Reset robot to default</button>
       </div>
       <div class="dsl-btnrow">
-        <button type="button" class="secondary" id="btn-dsl-download">.avbc ダウンロード</button>
-        <button type="button" class="secondary" id="btn-dsl-download-src">.avdsl ダウンロード</button>
-        <label class="filebtn" for="dsl-load">.avdsl 読込</label>
+        <button type="button" class="secondary" id="btn-dsl-download">Download .avbc</button>
+        <button type="button" class="secondary" id="btn-dsl-download-src">Download .avdsl</button>
+        <label class="filebtn" for="dsl-load">Load .avdsl</label>
         <input type="file" id="dsl-load" accept=".avdsl,text/plain" style="display:none">
       </div>
     </div>
   </section><!-- /tab-panel "avatar" -->
 
-  <!-- ===== 音声 ===== -->
+  <!-- ===== Audio ===== -->
   <section class="tab-panel" data-tab="audio">
     <div id="speaker-volume-section">
-      <h2 class="section-title">スピーカー音量</h2>
+      <h2 class="section-title">Speaker volume</h2>
       <p class="hint" style="margin-bottom:0.5rem">
-        内蔵 / Module Audio / Atomic Echo Base すべての出力に効きます。
-        スライダーを動かすと <strong>即時反映</strong> + 自動保存 (再起動不要)。
-        100% = ボード ごとの工場既定値、200% でブースト。
+        Applies to every output: built-in speaker, Module Audio, and Atomic Echo Base.
+        Moving the slider <strong>takes effect immediately</strong> and is saved automatically (no restart).
+        100% is that board's factory default. 200% boosts it.
       </p>
-      <label for="speaker-volume">音量 <span id="speaker-volume-value">100</span> %</label>
+      <label for="speaker-volume">Volume <span id="speaker-volume-value">100</span> %</label>
       <input type="range" id="speaker-volume" min="0" max="200" step="5" value="100" style="width:100%">
     </div>
 
     <div id="jtts-say-section">
-      <h2 class="section-title">jtts 試し発話</h2>
+      <h2 class="section-title">jtts test speech</h2>
       <p class="hint" style="margin-bottom:0.5rem">
-        ひらがな / カタカナで入力して「話す」ボタンを押すと jtts で読み上げます。
-        漢字や英字は変換されないので、フリガナを直接入力してください。
-        音量や音声出力の確認に便利。
+        Type hiragana or katakana and click Speak to hear it through jtts.
+        Kanji and Latin letters are not converted, so write the reading in kana.
+        Useful for checking the volume and the audio output.
       </p>
-      <input type="text" id="jtts-say-text" maxlength="64" placeholder="（例）こんにちは すたっくちゃん です">
-      <button type="button" id="btn-jtts-say" class="primary" style="margin-top:0.5rem">話す</button>
+      <input type="text" id="jtts-say-text" maxlength="64" placeholder="(example) type hiragana">
+      <button type="button" id="btn-jtts-say" class="primary" style="margin-top:0.5rem">Speak</button>
     </div>
 
     <div id="audio-output-section">
-      <h2 class="section-title">音声出力</h2>
+      <h2 class="section-title">Audio output</h2>
       <p class="hint" style="margin-bottom:0.5rem">
-        音声の出力先を選びます。「自動」は M5 Module Audio が装着されていれば
-        そちらを優先、未装着なら内蔵スピーカ。「内蔵」と「Module Audio」は
-        強制指定 (Module Audio 未装着で「Module Audio」を選ぶと内蔵に
-        フォールバックします)。保存後の再起動で切替わります。
+        Choose where audio plays. Auto uses an installed M5 Module Audio first
+        and falls back to the built-in speaker. Built-in speaker and Module Audio
+        force that output (if Module Audio is not installed, it falls back to the
+        built-in speaker). The change takes effect after you save and restart.
       </p>
       <select id="audio-output">
-        <option value="0">自動 (Auto)</option>
-        <option value="1">内蔵スピーカ (Internal)</option>
+        <option value="0">Auto</option>
+        <option value="1">Built-in speaker (Internal)</option>
         <option value="2">M5 Module Audio (ModuleAudio)</option>
       </select>
     </div>
 
     <div id="rtp-section">
-      <h2 class="section-title">Wi-Fi RTP 音声受信</h2>
+      <h2 class="section-title">Wi-Fi RTP audio receiver</h2>
       <label class="toggle-label" for="rtp-enabled">
         <input type="checkbox" id="rtp-enabled" checked>
-        <span>RTP 音声受信を有効にする</span>
+        <span>Enable the RTP audio receiver</span>
       </label>
-      <p class="hint">Wi-Fi 経由の RTP 音声受信(L16/μ-law=udp/6970, AAC=udp/6972)。会話機能オン時は自動的に無効です</p>
-      <p class="hint" style="margin-top:0.3rem">送信例 (ffmpeg)。ブラウザは UDP を送れないのでコピー用:</p>
+      <p class="hint">Receives RTP audio over Wi-Fi (L16/μ-law = udp/6970, AAC = udp/6972). Turned off automatically while conversation is on</p>
+      <p class="hint" style="margin-top:0.3rem">ffmpeg examples. Browsers cannot send UDP, so these are here to copy:</p>
       <code id="rtp-audio-cmd" style="display:block;font-size:0.72rem;word-break:break-all;white-space:pre-wrap;user-select:all;background:#f4f4f4;padding:0.4rem;border-radius:4px"></code>
     </div>
 
     <div id="jtts-section">
-      <h2 class="section-title">アイドル時の声 (jtts)</h2>
+      <h2 class="section-title">Idle speech (jtts)</h2>
       <!-- Hidden legacy toggle — operation_mode == JttsRandom is the real
            switch now. Kept in the DOM so the refresh/apply JS keeps working. -->
       <label class="toggle-label" for="jtts-idle-enabled" style="display:none">
         <input type="checkbox" id="jtts-idle-enabled" checked>
-        <span>アイドル時の発話を有効にする</span>
+        <span>Enable idle chatter</span>
       </label>
 
-      <h2 class="section-title">マイク リップシンク 調整 (会話・jtts どちらもオフのとき有効)</h2>
-      <p class="hint" style="margin-bottom:0.5rem">マイク入力の音量に合わせて口を開閉します。CoreS3 はマイク感度が低めなので入力ゲインを上げると見栄えします。スライダーを動かすと <strong>即時反映</strong> + 自動保存します。</p>
+      <h2 class="section-title">Mic lip sync tuning (used in Mic lip sync mode)</h2>
+      <p class="hint" style="margin-bottom:0.5rem">Opens and closes the mouth with the microphone level. The CoreS3 microphone is not very sensitive, so a higher input gain looks better. Moving a slider <strong>takes effect immediately</strong> and is saved automatically.</p>
       <div class="grid2">
         <div style="grid-column:span 2">
-          <label for="mic-lip-input">入力ゲイン <span id="mic-lip-input-value">200</span> %</label>
+          <label for="mic-lip-input">Input gain <span id="mic-lip-input-value">200</span> %</label>
           <input type="range" id="mic-lip-input" min="10" max="1000" step="10" value="200" style="width:100%">
         </div>
         <div style="grid-column:span 2">
-          <label for="mic-lip-output">口の開き ゲイン <span id="mic-lip-output-value">100</span> %</label>
+          <label for="mic-lip-output">Mouth gain <span id="mic-lip-output-value">100</span> %</label>
           <input type="range" id="mic-lip-output" min="10" max="500" step="10" value="100" style="width:100%">
         </div>
       </div>
       <label class="toggle-label" for="mic-lip-agc" style="margin-top:0.5rem">
         <input type="checkbox" id="mic-lip-agc">
-        <span>自動ゲイン制御 (AGC) を有効にする</span>
+        <span>Enable automatic gain control (AGC)</span>
       </label>
-      <p class="hint">周辺の雑音レベルを自動追跡して感度を調整します。OFF にすると固定閾値で判定。即時反映（再起動不要）。</p>
+      <p class="hint">Tracks the background noise and adjusts sensitivity. When off, a fixed threshold is used. Applies immediately (no restart).</p>
 
-      <h2 class="section-title" style="margin-top:1rem">jtts ボイス</h2>
-      <p class="hint" style="margin-bottom:0.5rem">空欄や変更なしで「保存」を押すと現在の設定は維持されます。</p>
+      <h2 class="section-title" style="margin-top:1rem">jtts voice</h2>
+      <p class="hint" style="margin-bottom:0.5rem">Fields left blank or unchanged keep their current values when you save.</p>
 
-      <label for="jtts-voice">声タイプ</label>
+      <label for="jtts-voice">Voice type</label>
       <select id="jtts-voice">
-        <option value="female">Female (子供っぽい)</option>
-        <option value="male">Male (低め)</option>
+        <option value="female">Female (childlike)</option>
+        <option value="male">Male (lower)</option>
       </select>
 
-      <label for="jtts-synth">合成方式</label>
+      <label for="jtts-synth">Synthesis method</label>
       <select id="jtts-synth">
-        <option value="v2">標準 (v2 — 声門波 + カスケード)</option>
-        <option value="classic">クラシック (旧方式 — ブザー声)</option>
+        <option value="v2">Standard (v2: glottal wave + cascade)</option>
+        <option value="classic">Classic (old method: buzzer tone)</option>
       </select>
 
-      <label for="jtts-engine">エンジン</label>
+      <label for="jtts-engine">Engine</label>
       <select id="jtts-engine">
-        <option value="auto">自動 (HMM ボイス &gt; 音声 DB &gt; フォルマント)</option>
-        <option value="hmm">HMM 合成 (ボイス必須、無ければフォールバック)</option>
-        <option value="unit">単位連結 (DB 必須、無ければフォルマント)</option>
-        <option value="formant">フォルマント合成のみ</option>
+        <option value="auto">Auto (HMM voice &gt; voice library &gt; formant)</option>
+        <option value="hmm">HMM synthesis (needs a voice, otherwise falls back)</option>
+        <option value="unit">Unit concatenation (needs a voice library, otherwise formant)</option>
+        <option value="formant">Formant synthesis only</option>
       </select>
 
-      <label for="jtts-halftone">HMM ピッチシフト [半音]</label>
+      <label for="jtts-halftone">HMM pitch shift [semitones]</label>
       <input type="number" id="jtts-halftone" min="-12" max="12" step="0.5" placeholder="0">
 
-      <h2 class="section-title" style="margin-top:1rem">HMM ボイス (.htsvoice)</h2>
+      <h2 class="section-title" style="margin-top:1rem">HMM voice (.htsvoice)</h2>
       <p class="hint" style="margin-bottom:0.5rem">
-        HTS ボイス (.htsvoice、~1-2 MB) をアップロードすると jtts の発話が
-        HMM 合成になります (16 MB flash ボードのみ)。読みに
-        <code>'</code> (アクセント核) と <code>/</code> (アクセント句切り) を
-        書けます。CC BY のボイス例: Mei / tohoku-f01 / nitech m001。
-        反映は即時、flash 保存で再起動後も有効。
+        Upload an HTS voice (.htsvoice, about 1–2 MB) and jtts speaks with
+        HMM synthesis (16 MB flash boards only). You can mark the reading with
+        <code>'</code> (accent nucleus) and <code>/</code> (accent-phrase break).
+        CC BY examples: Mei / tohoku-f01 / nitech m001.
+        It applies immediately and stays after a restart because it is stored in flash.
       </p>
-      <p class="hint" id="hmm-voice-status" style="margin-bottom:0.5rem">状態: —</p>
+      <p class="hint" id="hmm-voice-status" style="margin-bottom:0.5rem">Status: —</p>
 
-      <h3 style="margin:0.5rem 0 0.25rem;font-size:0.95rem">サーバーから取得</h3>
+      <h3 style="margin:0.5rem 0 0.25rem;font-size:0.95rem">Get one from the server</h3>
       <p class="hint" style="margin:0 0 0.4rem">
-        配布ボイスをブラウザがダウンロードしてデバイスへ転送・インストールします
-        (PC にファイルを用意する必要なし。ブラウザ側にインターネット接続が必要)。
+        The browser downloads a published voice and installs it on the device
+        (you do not need the file on this computer, but the browser does need internet).
       </p>
       <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center">
-        <select id="hmm-voice-catalog" style="flex:1 1 12rem"><option value="">— 取得中… —</option></select>
-        <button type="button" id="btn-hmm-voice-fetch">取得してインストール</button>
+        <select id="hmm-voice-catalog" style="flex:1 1 12rem"><option value="">— Loading… —</option></select>
+        <button type="button" id="btn-hmm-voice-fetch">Download and install</button>
       </div>
       <p class="hint" id="hmm-voice-fetch-status" style="margin:0.35rem 0 0" hidden></p>
       <p class="hint" id="hmm-voice-attribution" style="margin:0.35rem 0 0;font-size:0.8rem;color:#777"></p>
       <p class="hint" style="margin:0.35rem 0 0;font-size:0.8rem">
-        音声エンジン (hts_engine, Modified BSD) と配布ボイスの帰属表示:
-        <a href="https://sefuzhou770801-hub.github.io/groki-bot/licenses.html" target="_blank" rel="noopener">ライセンス / 帰属表示</a>
+        Attribution for the speech engine (hts_engine, Modified BSD) and the published voices:
+        <a href="https://sefuzhou770801-hub.github.io/groki-bot/licenses.html" target="_blank" rel="noopener">Licenses / attribution</a>
       </p>
 
-      <h3 style="margin:0.8rem 0 0.25rem;font-size:0.95rem">ファイルからアップロード</h3>
+      <h3 style="margin:0.8rem 0 0.25rem;font-size:0.95rem">Upload from a file</h3>
       <p class="hint" style="margin:0 0 0.4rem">
-        任意の HTS ボイス (.htsvoice、~1-2 MB)。読みに <code>'</code>
-        (アクセント核) と <code>/</code> (アクセント句切り) を書けます。
+        Any HTS voice (.htsvoice, about 1–2 MB). You can mark the reading with <code>'</code>
+        (accent nucleus) and <code>/</code> (accent-phrase break).
       </p>
       <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center">
         <input type="file" id="hmm-voice-file" accept=".htsvoice,application/octet-stream" style="flex:1 1 12rem">
-        <button type="button" id="btn-hmm-voice-upload">アップロード</button>
-        <button type="button" id="btn-hmm-voice-clear" class="danger">削除</button>
+        <button type="button" id="btn-hmm-voice-upload">Upload</button>
+        <button type="button" id="btn-hmm-voice-clear" class="danger">Delete</button>
       </div>
 
-      <h2 class="section-title" style="margin-top:1rem">単位連結 音声 DB (.jvox)</h2>
+      <h2 class="section-title" style="margin-top:1rem">Unit-concatenation voice library (.jvox)</h2>
       <p class="hint" style="margin-bottom:0.5rem">
-        実音声由来のモーラ単位 DB をアップロードすると、jtts の発話が単位連結
-        (TD-PSOLA) 合成になります。<code>tools/jvox/</code> のツールで生成した
-        .jvox (ADPCM 版推奨、~230 KB)。反映は即時、NVS 保存で再起動後も有効。
+        Upload a mora-unit library built from real speech and jtts switches to
+        unit concatenation (TD-PSOLA). Build the .jvox with <code>tools/jvox/</code>
+        (ADPCM is the one to use, about 230 KB). It applies immediately and stays
+        after a restart because it is stored in NVS.
       </p>
-      <p class="hint" id="voice-db-status" style="margin-bottom:0.5rem">状態: —</p>
+      <p class="hint" id="voice-db-status" style="margin-bottom:0.5rem">Status: —</p>
       <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center">
         <input type="file" id="voice-db-file" accept=".jvox,application/octet-stream" style="flex:1 1 12rem">
-        <button type="button" id="btn-voice-db-upload">アップロード</button>
-        <button type="button" id="btn-voice-db-clear" class="danger">削除</button>
+        <button type="button" id="btn-voice-db-upload">Upload</button>
+        <button type="button" id="btn-voice-db-clear" class="danger">Delete</button>
       </div>
 
       <div class="grid2">
         <div>
-          <label for="jtts-f0">ピッチ F0 (Hz)</label>
+          <label for="jtts-f0">Pitch F0 (Hz)</label>
           <input type="number" id="jtts-f0" min="60" max="500" step="1" placeholder="280">
         </div>
         <div>
-          <label for="jtts-formant">フォルマント倍率</label>
+          <label for="jtts-formant">Formant scale</label>
           <input type="number" id="jtts-formant" min="0.5" max="2.0" step="0.05" placeholder="1.30">
         </div>
         <div>
-          <label for="jtts-mora">モーラ長 (ms)</label>
+          <label for="jtts-mora">Mora length (ms)</label>
           <input type="number" id="jtts-mora" min="40" max="300" step="5" placeholder="120">
         </div>
         <div>
-          <label for="jtts-gain">音量 (gain)</label>
+          <label for="jtts-gain">Volume (gain)</label>
           <input type="number" id="jtts-gain" min="0" max="2" step="0.05" placeholder="0.60">
         </div>
         <div>
-          <label for="jtts-breath">息成分 (breathiness)</label>
+          <label for="jtts-breath">Breathiness</label>
           <input type="number" id="jtts-breath" min="0" max="1" step="0.05" placeholder="0.00">
         </div>
         <div>
-          <label for="jtts-vibrate">ビブラート rate (Hz)</label>
+          <label for="jtts-vibrate">Vibrato rate (Hz)</label>
           <input type="number" id="jtts-vibrate" min="0" max="10" step="0.1" placeholder="0">
         </div>
         <div>
-          <label for="jtts-vibratoc">ビブラート depth (cents)</label>
+          <label for="jtts-vibratoc">Vibrato depth (cents)</label>
           <input type="number" id="jtts-vibratoc" min="0" max="200" step="1" placeholder="0">
         </div>
         <div>
-          <label for="jtts-oq">声門開大比 (やわらかさ)</label>
+          <label for="jtts-oq">Glottal open quotient (softness)</label>
           <input type="number" id="jtts-oq" min="0.35" max="0.85" step="0.01" placeholder="0.56">
         </div>
         <div>
-          <label for="jtts-tilt">高域減衰 tilt (dB)</label>
+          <label for="jtts-tilt">High-frequency tilt (dB)</label>
           <input type="number" id="jtts-tilt" min="0" max="24" step="1" placeholder="0">
         </div>
         <div>
-          <label for="jtts-bwscale">帯域幅倍率 (鳴き抑え)</label>
+          <label for="jtts-bwscale">Bandwidth scale (reduces shrillness)</label>
           <input type="number" id="jtts-bwscale" min="0.7" max="2.0" step="0.05" placeholder="1.00">
         </div>
       </div>
       <p class="hint" style="margin-top:0.25rem">
-        やわらかめの目安: 開大比 0.65–0.75 / tilt 6–12 dB / 帯域幅 1.2–1.5
-        (+息成分 0.1–0.25)。いずれも v2 方式で有効 (帯域幅はクラシックでも有効)。</p>
+        For a softer voice try: open quotient 0.65–0.75 / tilt 6–12 dB / bandwidth 1.2–1.5
+        (plus breathiness 0.1–0.25). All of these apply to the v2 method (bandwidth also applies to classic).</p>
 
-      <label for="jtts-phrases" style="margin-top:0.75rem">アイドル時の発話フレーズ (一行 1 つ)</label>
+      <label for="jtts-phrases" style="margin-top:0.75rem">Idle phrases (one per line)</label>
       <p class="hint" style="margin:0.2rem 0">
-        <code>画面表示 | 読み</code> の形式。読みはひらがな/カタカナのみ (漢字は発声時に
-        無視されます)。<code>|</code> を省くと表示と読みが同じになります。
-        例: <code>こんにちは | こんにちわ</code></p>
-      <textarea id="jtts-phrases" rows="6" placeholder="こんにちは | こんにちわ&#10;おはよー&#10;..."></textarea>
+        Format: <code>display text | reading</code>. The reading must be hiragana or katakana
+        (kanji are skipped when speaking). Leave out <code>|</code> and the display text is also the reading.
+        Example: <code>Hello | hiragana reading</code></p>
+      <textarea id="jtts-phrases" rows="6" placeholder="display text | hiragana reading&#10;good morning&#10;..."></textarea>
     </div>
     <div id="lt-section">
-      <h2 class="section-title">LT タイムキーパー</h2>
-      <p class="hint">本体の「LT」タブで開始/停止。ここでは既定時間と通知ワードを設定します（保存しなくても送信で即反映、保存で再起動後も保持）。読みはひらがな（jtts は漢字を読めません）</p>
+      <h2 class="section-title">LT timer</h2>
+      <p class="hint">Start or stop it from the LT tab on the robot. Set the default length and the announcements here (Send applies them immediately; Save keeps them after a restart). Write the reading in hiragana (jtts cannot read kanji)</p>
       <div class="grid2">
         <div>
-          <label for="lt-total">発表時間 (秒)</label>
+          <label for="lt-total">Talk length (seconds)</label>
           <input type="number" id="lt-total" min="30" max="3600" step="30" placeholder="300">
         </div>
         <div>
-          <label for="lt-warn">残り通知 (終了の何秒前)</label>
+          <label for="lt-warn">Time-left warning (seconds before the end)</label>
           <input type="number" id="lt-warn" min="10" max="600" step="10" placeholder="60">
         </div>
       </div>
       <div class="grid2">
         <div>
-          <label for="lt-soon">直前通知 (秒前、0=無効)</label>
+          <label for="lt-soon">Almost-up warning (seconds before, 0 = off)</label>
           <input type="number" id="lt-soon" min="0" max="120" step="5" placeholder="15">
         </div>
         <div>
-          <label for="lt-repeat">超過の繰返し間隔 (秒、0=1回のみ)</label>
+          <label for="lt-repeat">Overtime repeat (seconds, 0 = once)</label>
           <input type="number" id="lt-repeat" min="0" max="300" step="5" placeholder="30">
         </div>
       </div>
-      <label for="lt-warn-text">残り通知 表示テキスト</label>
-      <input id="lt-warn-text" placeholder="のこり1分です">
-      <label for="lt-warn-reading">残り通知 読み (ひらがな)</label>
-      <input id="lt-warn-reading" placeholder="のこり いっぷん です">
-      <label for="lt-soon-text">直前通知 表示テキスト</label>
-      <input id="lt-soon-text" placeholder="のこり15秒です">
-      <label for="lt-soon-reading">直前通知 読み (ひらがな)</label>
-      <input id="lt-soon-reading" placeholder="のこり じゅうごびょう です">
-      <label for="lt-just-text">時間ちょうど 表示テキスト</label>
-      <input id="lt-just-text" placeholder="（空欄なら超過と同じ）">
-      <label for="lt-just-reading">時間ちょうど 読み (ひらがな)</label>
-      <input id="lt-just-reading" placeholder="（空欄なら超過と同じ）">
-      <label for="lt-over-text">超過 表示テキスト</label>
-      <input id="lt-over-text" placeholder="時間です!">
-      <label for="lt-over-reading">超過 読み (ひらがな)</label>
-      <input id="lt-over-reading" placeholder="おじかん です">
-      <button type="button" id="btn-lt-send" style="margin-top:0.5rem">LT 設定を送信 (即反映)</button>
+      <label for="lt-warn-text">Time-left warning: display text</label>
+      <input id="lt-warn-text" placeholder="1 minute left">
+      <label for="lt-warn-reading">Time-left warning: reading (hiragana)</label>
+      <input id="lt-warn-reading" placeholder="(type hiragana)">
+      <label for="lt-soon-text">Almost-up warning: display text</label>
+      <input id="lt-soon-text" placeholder="15 seconds left">
+      <label for="lt-soon-reading">Almost-up warning: reading (hiragana)</label>
+      <input id="lt-soon-reading" placeholder="(type hiragana)">
+      <label for="lt-just-text">Time up: display text</label>
+      <input id="lt-just-text" placeholder="(blank = same as overtime)">
+      <label for="lt-just-reading">Time up: reading (hiragana)</label>
+      <input id="lt-just-reading" placeholder="(blank = same as overtime)">
+      <label for="lt-over-text">Overtime: display text</label>
+      <input id="lt-over-text" placeholder="Time's up!">
+      <label for="lt-over-reading">Overtime: reading (hiragana)</label>
+      <input id="lt-over-reading" placeholder="(type hiragana)">
+      <button type="button" id="btn-lt-send" style="margin-top:0.5rem">Send LT settings (apply now)</button>
     </div>
   </section><!-- /tab-panel "audio" -->
 
-  <!-- ===== 会話 ===== -->
+  <!-- ===== Conversation ===== -->
   <section class="tab-panel" data-tab="chat">
     <div id="chat-section">
-      <h2 class="section-title">会話プロバイダ・API キー</h2>
-      <label for="provider">会話プロバイダ</label>
+      <h2 class="section-title">Conversation provider and API keys</h2>
+      <label for="provider">Conversation provider</label>
       <select id="provider">
         <option value="0">OpenAI Realtime</option>
         <option value="1">Google Gemini Live</option>
-        <option value="2">XiaoZhi サーバー</option>
+        <option value="2">XiaoZhi server</option>
         <option value="3">xAI Voice</option>
       </select>
-      <p class="hint">どの会話バックエンドを使うかを切り替えます。キー / 設定は下記すべてに保存できます。</p>
+      <p class="hint">Chooses which conversation backend to use. Keys and settings for each one can be saved in the fields below.</p>
 
-      <label for="apikey">OpenAI API キー</label>
-      <input type="password" id="apikey" maxlength="256" placeholder="sk-… （変更しない場合は空欄）">
+      <label for="apikey">OpenAI API key</label>
+      <input type="password" id="apikey" maxlength="256" placeholder="sk-… (leave blank to keep)">
 
-      <label for="xai-apikey">xAI API キー</label>
-      <input type="password" id="xai-apikey" maxlength="256" placeholder="xai-… （変更しない場合は空欄）">
+      <label for="xai-apikey">xAI API key</label>
+      <input type="password" id="xai-apikey" maxlength="256" placeholder="xai-… (leave blank to keep)">
 
-      <label for="gemini-apikey">Gemini API キー</label>
-      <input type="password" id="gemini-apikey" maxlength="256" placeholder="AIza… （変更しない場合は空欄）">
+      <label for="gemini-apikey">Gemini API key</label>
+      <input type="password" id="gemini-apikey" maxlength="256" placeholder="AIza… (leave blank to keep)">
 
-      <label for="xiaozhi-url">XiaoZhi サーバー URL</label>
+      <label for="xiaozhi-url">XiaoZhi server URL</label>
       <input type="text" id="xiaozhi-url" maxlength="256" placeholder="ws://192.168.1.10:8000/xiaozhi/v1/">
 
-      <label for="xiaozhi-token">XiaoZhi トークン</label>
-      <input type="password" id="xiaozhi-token" maxlength="256" placeholder="（任意 / 変更しない場合は空欄）">
+      <label for="xiaozhi-token">XiaoZhi token</label>
+      <input type="password" id="xiaozhi-token" maxlength="256" placeholder="(optional / leave blank to keep)">
 
-      <label for="system-prompt">システムプロンプト (会話の人格)</label>
+      <label for="system-prompt">System prompt (conversation personality)</label>
       <textarea id="system-prompt" rows="6" maxlength="2048"
                 style="width:100%;box-sizing:border-box;font-size:0.8rem;padding:0.4rem;border:1px solid #ccc;border-radius:4px;white-space:pre-wrap"
-                placeholder="空欄にすると組み込みの既定プロンプトを使用します"></textarea>
-      <p class="hint">OpenAI / Gemini の会話に使う指示文。XiaoZhi はサーバー側の人格を使うため無視されます。保存後の再起動で反映されます。</p>
+                placeholder="Leave blank to use the built-in default prompt"></textarea>
+      <p class="hint">Instructions used for OpenAI and Gemini conversations. XiaoZhi ignores this and uses the personality on the server. Takes effect after you save and restart.</p>
 
-      <label for="conv-headers">追加 HTTP ヘッダ (会話 API)</label>
+      <label for="conv-headers">Extra HTTP headers (conversation API)</label>
       <textarea id="conv-headers" rows="3" maxlength="1024"
                 style="width:100%;box-sizing:border-box;font-size:0.8rem;padding:0.4rem;border:1px solid #ccc;border-radius:4px;white-space:pre-wrap;font-family:monospace"
                 placeholder="CF-Access-Client-Id: xxxxx.access&#10;CF-Access-Client-Secret: yyyyy"></textarea>
-      <p class="hint">会話 API への WebSocket 接続に付与する追加ヘッダ。1 行 1 つ「ヘッダ名: 値」。Cloudflare Access のサービストークン等に使用。全プロバイダ共通。保存後の再起動で反映されます。</p>
+      <p class="hint">Extra headers added to the conversation API WebSocket. One per line, "Header-Name: value". Used for things like a Cloudflare Access service token. Shared by every provider. Takes effect after you save and restart.</p>
 
-      <!-- Hidden legacy toggle — operation_mode (selectable in 接続 tab) is
+      <!-- Hidden legacy toggle — operation_mode (selectable in the Connection tab) is
            the real switch now. Kept in the DOM so the refresh/apply JS
            keeps working. -->
       <label class="toggle-label" for="openai-enabled" style="display:none">
         <input type="checkbox" id="openai-enabled" checked>
-        <span>会話機能を有効にする</span>
+        <span>Enable conversation</span>
       </label>
 
-      <h2 class="section-title">タッチ操作</h2>
+      <h2 class="section-title">Touch controls</h2>
       <label class="toggle-label" for="barge-in-enabled">
         <input type="checkbox" id="barge-in-enabled">
-        <span>頭タッチで会話を中断する (バージイン)</span>
+        <span>Tap the head to interrupt (barge-in)</span>
       </label>
-      <p class="hint">応答再生中にアバター画面 (頭) をタップで AI 応答を中断します。タッチ センサが敏感で誤動作しやすいので、初期値はオフです。なでなで (前→中→後の連続タッチ) は本トグルとは独立で常に有効です。即時反映（再起動不要）。</p>
+      <p class="hint">While a reply is playing, tapping the avatar screen (the head) interrupts the AI reply. The touch sensor is sensitive and easily triggered by accident, so this starts off. A pet (front, then middle, then back) is separate from this switch and always works. Applies immediately (no restart).</p>
     </div>
   </section><!-- /tab-panel "chat" -->
 
-  <!-- ===== デバイス ===== -->
+  <!-- ===== Device ===== -->
   <section class="tab-panel" data-tab="device">
     <div id="device-toggles-section">
-      <h2 class="section-title">デバイス機能の有効/無効</h2>
+      <h2 class="section-title">Device features on/off</h2>
       <label class="toggle-label" for="bat-gauge-enabled">
         <input type="checkbox" id="bat-gauge-enabled" checked>
-        <span>バッテリー残量ゲージを表示する</span>
+        <span>Show the battery gauge</span>
       </label>
-      <p class="hint">アバター画面の左上に残量ゲージを表示します（保存後の再起動で反映）</p>
+      <p class="hint">Shows a battery gauge in the top-left corner of the avatar screen (takes effect after a restart)</p>
 
       <label class="toggle-label" for="startup-arpeggio-enabled" style="margin-top:1rem">
         <input type="checkbox" id="startup-arpeggio-enabled" checked>
-        <span>起動時のアルペジオを再生する</span>
+        <span>Play an arpeggio at startup</span>
       </label>
-      <p class="hint">起動直後の C5–E5–G5（スピーカー動作確認音）を鳴らすかどうか。OFF にすると無音起動（設定は即時保存・音自体は次回起動時）</p>
+      <p class="hint">Whether to play C5–E5–G5 (a speaker self-test) right after startup. When off, the device starts silently (the setting is saved immediately; the sound itself changes on the next boot)</p>
 
       <label class="toggle-label" for="servo-enabled" style="margin-top:1rem">
         <input type="checkbox" id="servo-enabled" checked>
-        <span>サーボを有効にする</span>
+        <span>Enable servos</span>
       </label>
-      <p class="hint">無効にするとサーボ電源を入れず、サーボタスクも起動しません（保存後の再起動で反映）。操作画面の脱力/復帰トグルとは別物で、こちらは NVS に永続化されます。</p>
+      <p class="hint">When off, the servos get no power and the servo task does not start (takes effect after a restart). This is not the torque off/on switch on the control screen; this one is stored in NVS.</p>
 
       <label class="toggle-label" for="led-mouth-sync" style="margin-top:1rem">
         <input type="checkbox" id="led-mouth-sync">
-        <span>ネコミミ LED を口の動きと連動させる</span>
+        <span>Drive the cat-ear LEDs with the mouth</span>
       </label>
-      <p class="hint">アバターの口が開くと LED が反応します (会話再生・jtts 発話・マイク リップシンク いずれの口元アニメーションでも有効)。OFF のときは設定した明るさで固定。即時反映（再起動不要）。</p>
+      <p class="hint">The LEDs react when the avatar opens its mouth (conversation playback, jtts speech, and mic lip sync). When off, they stay at the set brightness. Applies immediately (no restart).</p>
 
-      <label for="lip-sync-mode" style="margin-top:0.5rem">リップシンク モード</label>
+      <label for="lip-sync-mode" style="margin-top:0.5rem">Lip sync mode</label>
       <p class="hint" style="margin-bottom:0.5rem">
-        ON のときの制御方式を選びます。「輝度」は口が開くほど LED 全体が明るくなる
-        従来動作。「レベル メーター」はネコミミの三角形 (LED1 = 底辺、LED5 = 頂点)
-        を 5 段階のバー グラフとして点灯させます。保存後の再起動で反映されます。
+        Chooses how the LEDs follow the mouth when this is on. Brightness is the original
+        behavior: the wider the mouth, the brighter every LED. Level meter lights the cat-ear
+        triangle (LED1 is the base, LED5 is the tip) as a 5-step bar. Takes effect after a restart.
       </p>
       <select id="lip-sync-mode">
-        <option value="0">輝度 (Brightness)</option>
-        <option value="1">レベル メーター (LevelMeter)</option>
+        <option value="0">Brightness</option>
+        <option value="1">Level meter (LevelMeter)</option>
       </select>
     </div>
 
     <div id="camera-section" style="display:none">
-      <h2 class="section-title">カメラ (テスト撮影)</h2>
+      <h2 class="section-title">Camera (test shot)</h2>
       <p class="hint" style="margin-bottom:0.5rem">
-        本体前面の GC0308 カメラで 1 枚撮影して表示します (640×480 カラー)。
-        露出安定化のため撮影に 1 秒ほどかかります。QR スキャン実行中は使えません。
-        「RAW 撮影」は ISP (AWB・色変換) をバイパスした Bayer モザイク (RGGB) を取得し、
-        「カラーバー」はセンサー内蔵テストパターンで転送経路を検証します。
+        Takes one picture with the front GC0308 camera and shows it (640×480 color).
+        The shot takes about a second so the exposure can settle. Unavailable while a QR scan is running.
+        RAW capture grabs the Bayer mosaic (RGGB) with the ISP (white balance and color conversion) bypassed.
+        Color bars uses the sensor's built-in test pattern to check the transfer path.
       </p>
       <div class="ota-row">
-        <button id="btn-camera-capture" type="button" disabled>撮影</button>
-        <button id="btn-camera-raw" type="button" disabled>RAW 撮影</button>
-        <button id="btn-camera-colorbar" type="button" disabled>カラーバー</button>
-        <button id="btn-camera-save" type="button" disabled>PNG 保存</button>
-        <button id="btn-camera-save-raw" type="button" disabled>RAW 保存 (.pgm)</button>
+        <button id="btn-camera-capture" type="button" disabled>Capture</button>
+        <button id="btn-camera-raw" type="button" disabled>RAW capture</button>
+        <button id="btn-camera-colorbar" type="button" disabled>Color bars</button>
+        <button id="btn-camera-save" type="button" disabled>Save PNG</button>
+        <button id="btn-camera-save-raw" type="button" disabled>Save RAW (.pgm)</button>
       </div>
       <canvas id="camera-canvas" width="320" height="240"
               style="width:100%; max-width:640px; background:#222; border-radius:6px;
                      margin-top:0.5rem; display:block"></canvas>
       <p class="hint" id="camera-msg" style="margin-top:0.25rem"></p>
       <details style="margin-top:0.5rem">
-        <summary class="hint">センサー レジスタ (色調整用)</summary>
+        <summary class="hint">Sensor registers (color tuning)</summary>
         <div class="ota-row" style="margin-top:0.4rem">
           <label>page <input id="camera-reg-page" type="text" value="0" size="4"></label>
           <label>reg <input id="camera-reg-addr" type="text" value="0x24" size="6"></label>
           <label>value <input id="camera-reg-value" type="text" value="" size="6"></label>
-          <button id="btn-camera-reg-read" type="button" disabled>読取</button>
-          <button id="btn-camera-reg-write" type="button" disabled>書込</button>
+          <button id="btn-camera-reg-read" type="button" disabled>Read</button>
+          <button id="btn-camera-reg-write" type="button" disabled>Write</button>
         </div>
-        <p class="hint">0x プレフィクス可。書込はセンサー再起動まで有効 (NVS 保存なし)。</p>
+        <p class="hint">A 0x prefix is allowed. Writes last until the sensor restarts (not saved to NVS).</p>
       </details>
     </div>
 
     <div id="servo-section">
-      <h2 class="section-title">サーボ原点・可動範囲 (Takao base 等の自作版向け)</h2>
+      <h2 class="section-title">Servo origin and range of motion (for custom bases such as the Takao base)</h2>
       <p class="hint" style="margin-bottom:0.5rem">
-        サーボの取り付け向きや可動範囲はベース基板で異なります。原点(0..1023)と可動範囲(度)を
-        設定して「保存して再起動」で反映してください。既定は M5 base の値です。
+        Servo mounting direction and range of motion differ between bases. Set the origin (0..1023) and the range (degrees),
+        then Save and restart. The defaults are the M5 base values.
       </p>
       <div class="grid2">
-        <div><label for="sv-yaw-zero">Yaw 原点 (raw)</label>
+        <div><label for="sv-yaw-zero">Yaw origin (raw)</label>
           <input type="number" id="sv-yaw-zero" min="0" max="1023" step="1" placeholder="460"></div>
         <div></div>
-        <div><label for="sv-yaw-min">Yaw 最小 (°)</label>
+        <div><label for="sv-yaw-min">Yaw min (°)</label>
           <input type="number" id="sv-yaw-min" min="-90" max="90" step="1" placeholder="-40"></div>
-        <div><label for="sv-yaw-max">Yaw 最大 (°)</label>
+        <div><label for="sv-yaw-max">Yaw max (°)</label>
           <input type="number" id="sv-yaw-max" min="-90" max="90" step="1" placeholder="40"></div>
-        <div><label for="sv-pitch-zero">Pitch 原点 (raw)</label>
+        <div><label for="sv-pitch-zero">Pitch origin (raw)</label>
           <input type="number" id="sv-pitch-zero" min="0" max="1023" step="1" placeholder="620"></div>
         <div></div>
-        <div><label for="sv-pitch-min">Pitch 最小 (°)</label>
+        <div><label for="sv-pitch-min">Pitch min (°)</label>
           <input type="number" id="sv-pitch-min" min="-90" max="90" step="1" placeholder="-10"></div>
-        <div><label for="sv-pitch-max">Pitch 最大 (°)</label>
+        <div><label for="sv-pitch-max">Pitch max (°)</label>
           <input type="number" id="sv-pitch-max" min="-90" max="90" step="1" placeholder="25"></div>
       </div>
       <div id="sv-range-area" style="margin-top:0.8rem;padding-top:0.6rem;border-top:1px dashed #555">
         <p class="hint" style="margin-bottom:0.5rem">
-          範囲設定モードを ON にするとサーボの力が抜け、手で動かした位置を取り込めます。
-          中央位置で「Yaw 原点取込」、左端で「Yaw 最小取込」、右端で「Yaw 最大取込」を順にタップしてください。
-          取り込んだ値は上の入力欄に反映されます。最後に「保存 &amp; 再起動」で確定します。
+          Range setting mode turns the servo torque off so you can move the head by hand and capture positions.
+          In order: at the center tap Capture Yaw origin, at the left end Capture Yaw min, at the right end Capture Yaw max.
+          Captured values fill the fields above. Finish with Save and restart.
         </p>
         <div style="display:flex;align-items:center;gap:0.6rem;flex-wrap:wrap">
-          <button type="button" id="sv-range-mode">範囲設定モード: OFF</button>
+          <button type="button" id="sv-range-mode">Range setting mode: OFF</button>
           <span class="hint" id="sv-live-pos">Yaw: -- (--°)   Pitch: -- (--°)</span>
         </div>
         <div style="margin-top:0.4rem;display:flex;flex-wrap:wrap;gap:0.3rem">
-          <button type="button" id="sv-cap-yaw-zero" disabled>Yaw 原点取込</button>
-          <button type="button" id="sv-cap-yaw-min"  disabled>Yaw 最小取込</button>
-          <button type="button" id="sv-cap-yaw-max"  disabled>Yaw 最大取込</button>
-          <button type="button" id="sv-cap-pitch-zero" disabled>Pitch 原点取込</button>
-          <button type="button" id="sv-cap-pitch-min"  disabled>Pitch 最小取込</button>
-          <button type="button" id="sv-cap-pitch-max"  disabled>Pitch 最大取込</button>
+          <button type="button" id="sv-cap-yaw-zero" disabled>Capture Yaw origin</button>
+          <button type="button" id="sv-cap-yaw-min"  disabled>Capture Yaw min</button>
+          <button type="button" id="sv-cap-yaw-max"  disabled>Capture Yaw max</button>
+          <button type="button" id="sv-cap-pitch-zero" disabled>Capture Pitch origin</button>
+          <button type="button" id="sv-cap-pitch-min"  disabled>Capture Pitch min</button>
+          <button type="button" id="sv-cap-pitch-max"  disabled>Capture Pitch max</button>
         </div>
       </div>
     </div>
   </section><!-- /tab-panel "device" -->
 
-  <!-- ===== メンテ ===== -->
+  <!-- ===== Maintenance ===== -->
   <section class="tab-panel" data-tab="maint">
     <div id="mcp-section">
       <h2 class="section-title">Claude Code Channel (MCP)</h2>
-      <p class="hint" id="mcp-token-status">トークン: <span id="mcp-token-state">—</span></p>
-      <label for="mcp-token">MCP API トークン (空欄なら変更しない / 値が入っているなら上書き、空文字列に揃えるには「クリア」)</label>
-      <input type="password" id="mcp-token" autocomplete="off" placeholder="(変更しないなら空欄)">
+      <p class="hint" id="mcp-token-status">Token: <span id="mcp-token-state">—</span></p>
+      <label for="mcp-token">MCP API token (blank = keep / a value overwrites it; Clear writes an empty string)</label>
+      <input type="password" id="mcp-token" autocomplete="off" placeholder="(leave blank to keep)">
       <div style="display:flex;gap:0.4rem;margin-top:0.3rem">
-        <button type="button" id="btn-mcp-token-gen">ランダム生成</button>
-        <button type="button" id="btn-mcp-token-show">表示</button>
-        <button type="button" id="btn-mcp-token-clear">クリア</button>
+        <button type="button" id="btn-mcp-token-gen">Generate</button>
+        <button type="button" id="btn-mcp-token-show">Show</button>
+        <button type="button" id="btn-mcp-token-clear">Clear</button>
       </div>
-      <p class="hint">設定されていれば <code>/mcp/*</code> が有効化（adapter から接続可）。空にすると <code>/mcp/*</code> は 404 を返します（即時反映・再起動不要）</p>
+      <p class="hint">When set, <code>/mcp/*</code> is enabled (a Channel adapter can connect). When cleared, <code>/mcp/*</code> returns 404 (applies immediately, no restart)</p>
     </div>
 
     <div id="ota-section">
-      <h2 class="section-title">ファームウェア更新 (OTA)</h2>
+      <h2 class="section-title">Firmware update (OTA)</h2>
       <p class="hint" style="margin-bottom:0.5rem">
-        ローカルの <code>firmware.bin</code> を選んで「書き込み」を押すと、新ファームを
-        別パーティションに書き込んで再起動します。Wi-Fi 経由は BLE より大幅に高速です。
+        Choose a local <code>firmware.bin</code> and click Write. The new firmware is
+        written to the other partition and the device restarts. Over Wi-Fi this is much faster than Bluetooth.
       </p>
       <details style="margin:0.5rem 0; font-size:0.85rem; color:#444">
-        <summary style="cursor:pointer; color:#06c">最新の release をローカル ファイルで書き込む手順 (iPhone / AP モードでも可)</summary>
+        <summary style="cursor:pointer; color:#06c">How to flash the latest release from a local file (works on iPhone and in AP mode)</summary>
         <ol style="margin:0.5rem 0 0.5rem 1.2rem; padding:0">
-          <li>Safari で
+          <li>In Safari, open
             <a href="https://sefuzhou770801-hub.github.io/groki-bot/" target="_blank" rel="noopener">
               sefuzhou770801-hub.github.io/groki-bot
-            </a>
-            を開く。<br>
-            <span style="color:#888">(AP モードで Wi-Fi がインターネットに繋がっていなくても、iOS は
-            セルラーへ自動 fallback します。繋がらない場合は一度 Wi-Fi を切ってからやり直してください。)</span>
+            </a>.<br>
+            <span style="color:#888">(Even if the AP has no internet, iOS falls back to cellular.
+            If that fails, turn Wi-Fi off once and try again.)</span>
           </li>
-          <li>該当ボードの <code>firmware-vX.Y.Z-&lt;board&gt;.zip</code> をダウンロード</li>
-          <li>「ファイル」App で ZIP をタップして展開 → 中の
-            <code>stackchan_idf.bin</code> が OTA ペイロード本体</li>
-          <li>(AP モードの場合) device の AP に Wi-Fi 接続し、このページを再度開く</li>
-          <li>上の「ファイル選択」で <code>stackchan_idf.bin</code> を選び「書き込み」</li>
+          <li>Download <code>firmware-vX.Y.Z-&lt;board&gt;.zip</code> for your board</li>
+          <li>In the Files app, tap the ZIP to expand it. Inside,
+            <code>stackchan_idf.bin</code> is the OTA payload</li>
+          <li>(In AP mode) join the device AP over Wi-Fi and open this page again</li>
+          <li>Use Choose file above, pick <code>stackchan_idf.bin</code>, and click Write</li>
         </ol>
         <p class="hint" style="margin:0.25rem 0 0 0; font-size:0.8rem">
-          ※ <code>firmware-vX.Y.Z-&lt;board&gt;.bin</code> ではなく
-          <code>stackchan_idf.bin</code> の方を選んでください。前者はブートローダ+
-          パーティション+アプリの結合イメージ (USB 初回書き込み用) で OTA には使えません。
+          Pick <code>stackchan_idf.bin</code>, not
+          <code>firmware-vX.Y.Z-&lt;board&gt;.bin</code>. The latter is a combined
+          bootloader + partition table + app image for the first USB flash, and it cannot be used for OTA.
         </p>
       </details>
       <p id="ota-android-cpl-note" hidden
          style="margin:0.5rem 0; font-size:0.85rem; color:#664d03;
                 background:#fff3cd; border:1px solid #ffe69c;
                 padding:0.5rem 0.7rem; border-radius:6px; line-height:1.4">
-        ⚠ <strong>Android で「ファイル選択」が反応しない場合</strong>:
+        ⚠ <strong>If Choose file does nothing on Android</strong>:
         <ol style="margin:0.4rem 0 0 0; padding-left:1.2rem">
-          <li>この画面が「ネットワークにログイン」ミニブラウザ
-            (CaptivePortalLogin) で開いている場合、ファイル選択は動作しません。</li>
-          <li>右上の <strong>⋮ メニュー →「このネットワークをこのまま使用」</strong>
-            を選択してください (Stackchan AP への接続が維持されます)。</li>
-          <li><strong>Chrome</strong> を開いて
-            <code>http://192.168.4.1/</code> にアクセスし、そちらで
-            ファイル選択・OTA を実行してください。</li>
+          <li>File picking does not work in the "Sign in to network" mini-browser
+            (CaptivePortalLogin).</li>
+          <li>Use the <strong>⋮ menu → Use this network as is</strong>
+            (the Stackchan AP connection stays up).</li>
+          <li>Open <strong>Chrome</strong>, go to
+            <code>http://192.168.4.1/</code>, and pick the file
+            and run OTA there.</li>
         </ol>
         <span style="display:block; margin-top:0.4rem">
-          ※ Android が「インターネット接続がありません」と表示しても、
-          接続は維持したままにしてください。元の Wi-Fi に自動で戻って
-          しまう場合は、Wi-Fi 設定で Stackchan AP を選び直してください。
+          If Android says there is no internet connection, stay connected anyway.
+          If it jumps back to your previous Wi-Fi, select the Stackchan AP again in Wi-Fi settings.
         </span>
       </p>
       <div class="ota-row">
         <input type="file" id="ota-file" accept=".bin">
-        <button id="btn-ota" type="button" disabled>書き込み</button>
+        <button id="btn-ota" type="button" disabled>Write</button>
       </div>
 
       <h3 class="section-title" style="margin-top:1rem; font-size:0.95rem">
-        release から直接取得 (device side fetch)
+        Fetch a release directly (device-side fetch)
       </h3>
       <p class="hint" style="margin-bottom:0.5rem">
-        device が <code>STA</code> 経由で GitHub Pages から自分宛のビルドを取得し
-        OTA 適用します。AP モード中でも STA がアップであれば動作 (APSTA)。STA が
-        ダウンの場合はエラーになるので、上の「ローカル ファイル」を使ってください。
+        The device downloads its own build from GitHub Pages over <code>STA</code>
+        and applies it as OTA. This also works in AP mode when STA is up (APSTA). If STA
+        is down it fails, so use the local file upload above.
       </p>
       <div class="ota-row">
         <select id="ota-release-select"
                 style="flex:1; padding:0.4rem; font-family:monospace; font-size:0.9rem">
-          <option value="">— tag 一覧を読込中 —</option>
+          <option value="">— Loading tags… —</option>
         </select>
         <input type="text" id="ota-release-tag" placeholder="v0.7.3"
                style="flex:0 0 8rem; padding:0.4rem; font-family:monospace; font-size:0.9rem">
-        <button id="btn-ota-release" type="button" disabled>release を適用</button>
+        <button id="btn-ota-release" type="button" disabled>Apply release</button>
       </div>
       <p class="hint" style="margin:0.25rem 0 0 0; font-size:0.8rem">
-        ドロップダウンで選ぶと右のテキスト欄に反映されます。手入力も可 (未来の
-        tag / 特殊 build)。ボード判定 (cores3 / atoms3r / atoms3 / stopwatch) は
-        device 側で自動。進捗は下の status バーに反映されます。
+        Choosing an item fills the text field on the right. You can also type a tag
+        (a future tag or a special build). The board (cores3 / atoms3r / atoms3 / stopwatch)
+        is chosen on the device. Progress shows in the status bar below.
       </p>
       <p id="ota-release-ap-note" hidden
          style="margin:0.5rem 0 0 0; font-size:0.85rem; color:#664d03;
                 background:#fff3cd; border:1px solid #ffe69c;
                 padding:0.5rem 0.7rem; border-radius:6px; line-height:1.4">
-        ⚠ AP モード (STA 未接続) 中はリリース取得できません。上の「ローカル
-        ファイル アップロード」を使用してください。
+        ⚠ Release fetch is unavailable in AP mode while STA is down. Use
+        local file upload above.
       </p>
 
       <div class="ota-status" id="ota-status">
         <div class="ota-bar"><div class="ota-bar-fill" id="ota-bar-fill"></div></div>
-        <div class="ota-stats" id="ota-stats">未開始</div>
+        <div class="ota-stats" id="ota-stats">Not started</div>
       </div>
     </div>
   </section><!-- /tab-panel "maint" -->
@@ -1015,8 +1016,8 @@
   <div class="log" id="log"></div>
 
   <p class="compat-note">
-    Wi-Fi 経由設定。家庭 LAN 上の他端末から API キーを盗聴される可能性があるので、
-    信頼できないネットワークでは BLE 版の設定ツールを使ってください。
+    These settings travel over Wi-Fi. Another device on your home LAN could see API keys,
+    so on a network you do not trust, use the Bluetooth settings tool instead.
   </p>
 </div>
 
@@ -1116,7 +1117,7 @@ function readJttsForm() {
     const v = $(id).value.trim();
     if (v !== '') obj[key] = Number(v);
   }
-  // `表示 | 読み` pair support shared with the BLE page (settings_common.js).
+  // `display | reading` pair support shared with the BLE page (settings_common.js).
   const phrases = StackchanSettings.jttsPhrasesFromText($('jtts-phrases').value);
   if (phrases.length) obj.phrases = phrases;
   return Object.keys(obj).length ? JSON.stringify(obj) : '';
@@ -1171,33 +1172,33 @@ StackchanSettings.setupSecretFields();
 
 async function sendLtConfig() {
   const json = StackchanSettings.buildLtConfigJson();
-  if (!json) { log('LT 設定: 変更なし', 'ok'); return false; }
+  if (!json) { log('LT settings: nothing changed', 'ok'); return false; }
   await postText('/api/lt-config', json);
-  log('LT 設定送信 (即反映)', 'ok');
+  log('LT settings sent (applied now)', 'ok');
   return true;
 }
 
 $('btn-lt-send').addEventListener('click', () => {
-  sendLtConfig().catch((e) => log('LT 設定送信失敗: ' + e.message, 'err'));
+  sendLtConfig().catch((e) => log('Failed to send LT settings: ' + e.message, 'err'));
 });
 
-// --- 単位連結 音声 DB (.jvox) ---
+// --- Unit-concatenation voice library (.jvox) ---
 
 async function refreshVoiceDbStatus() {
   try {
     const st = await fetchJSON('/api/voice-db');
     $('voice-db-status').textContent = st.loaded
-      ? `状態: ロード済み (${st.units} 単位、保存 ${Math.round(st.stored/1024)} KiB)`
-      : (st.stored > 0 ? '状態: 保存済み・未ロード (PSRAM 不足?)' : '状態: 未登録 (フォルマント合成)');
-  } catch (e) { $('voice-db-status').textContent = '状態: 取得失敗'; }
+      ? `Status: loaded (${st.units} units, stored ${Math.round(st.stored/1024)} KiB)`
+      : (st.stored > 0 ? 'Status: stored, not loaded (not enough PSRAM?)' : 'Status: none (formant synthesis)');
+  } catch (e) { $('voice-db-status').textContent = 'Status: could not read'; }
 }
 $('btn-voice-db-upload').addEventListener('click', async () => {
   const f = $('voice-db-file').files[0];
-  if (!f) { log('音声 DB: ファイルを選択してください', 'err'); return; }
+  if (!f) { log('Voice library: choose a file', 'err'); return; }
   const btn = $('btn-voice-db-upload');
   btn.disabled = true;
   const old = btn.textContent;
-  btn.textContent = '送信中…';
+  btn.textContent = 'Sending…';
   try {
     const r = await fetch('/api/voice-db', {
       method: 'POST',
@@ -1207,9 +1208,9 @@ $('btn-voice-db-upload').addEventListener('click', async () => {
     const body = await r.text();
     if (!r.ok) throw new Error(`HTTP ${r.status}: ${body}`);
     const st = JSON.parse(body);
-    log(`音声 DB 登録 (${st.units} 単位、${Math.round(st.stored/1024)} KiB)`, 'ok');
+    log(`Voice library installed (${st.units} units, ${Math.round(st.stored/1024)} KiB)`, 'ok');
   } catch (e) {
-    log('音声 DB 登録失敗: ' + e.message, 'err');
+    log('Voice library install failed: ' + e.message, 'err');
   } finally {
     btn.textContent = old;
     btn.disabled = false;
@@ -1217,22 +1218,22 @@ $('btn-voice-db-upload').addEventListener('click', async () => {
   }
 });
 $('btn-voice-db-clear').addEventListener('click', async () => {
-  if (!confirm('音声 DB を削除してフォルマント合成に戻します。よろしいですか?')) return;
+  if (!confirm('Delete the voice library and go back to formant synthesis?')) return;
   try {
     const r = await fetch('/api/voice-db/clear', { method: 'POST' });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    log('音声 DB 削除', 'ok');
+    log('Voice library deleted', 'ok');
   } catch (e) {
-    log('音声 DB 削除失敗: ' + e.message, 'err');
+    log('Failed to delete the voice library: ' + e.message, 'err');
   }
   refreshVoiceDbStatus();
 });
 refreshVoiceDbStatus();
 
-// --- HMM ボイス (.htsvoice) ---
+// --- HMM voice (.htsvoice) ---
 
-// 配布ボイス マニフェスト (/api/voices)。stored バイト数 → ラベルの逆引きに
-// 使い、ロード中ボイスの「名前」を状態表示に出す。
+// Published-voice manifest (/api/voices). Maps a stored byte size back to a
+// label so the status line can name the voice that is loaded.
 let hmmCatalog = [];
 
 function hmmLabelForSize(bytes) {
@@ -1244,33 +1245,33 @@ async function refreshHmmVoiceStatus() {
   try {
     const st = await fetchJSON('/api/hmm-voice');
     if (st.capacity === 0) {
-      $('hmm-voice-status').textContent = '状態: voice パーティションなし (8 MB ボード / 旧パーティション表)';
+      $('hmm-voice-status').textContent = 'Status: no voice partition (8 MB board / old partition table)';
     } else if (st.loaded) {
       const name = hmmLabelForSize(st.stored);
       const who = name ? `${name} — ` : '';
       $('hmm-voice-status').textContent =
-        `状態: ロード済み (${who}${Math.round(st.stored/1024)} KiB / 上限 ${Math.round(st.capacity/1024)} KiB)`;
+        `Status: loaded (${who}${Math.round(st.stored/1024)} KiB / limit ${Math.round(st.capacity/1024)} KiB)`;
     } else {
       $('hmm-voice-status').textContent = st.stored > 0
-        ? '状態: 保存済み・未ロード (メモリ不足?)' : '状態: 未登録';
+        ? 'Status: stored, not loaded (not enough memory?)' : 'Status: none';
     }
     return st;
-  } catch (e) { $('hmm-voice-status').textContent = '状態: 取得失敗'; }
+  } catch (e) { $('hmm-voice-status').textContent = 'Status: could not read'; }
   return null;
 }
 
-// 配布ボイスは **ブラウザが直接 Pages から** ダウンロードし、そのバイト列を
-// デバイスの /api/hmm-voice (TLS 不要のアップロード経路) に転送する。デバイス
-// 側で HTTPS/TLS を張らないので、内部 RAM が細切れでも確実に動く (デバイスの
-// TLS ハンドシェイクは連続内部 RAM を要求し、カメラ+BLE+WiFi+HMM 稼働後は
-// 確保に失敗する — その回避)。
+// Published voices are downloaded by the browser directly from Pages, then the
+// bytes are posted to the device's /api/hmm-voice (an upload path that needs no TLS).
+// The device never opens HTTPS/TLS, so this still works when internal RAM is
+// fragmented (a TLS handshake needs a contiguous internal-RAM block, and that
+// allocation fails once the camera, BLE, Wi-Fi, and HMM are all running).
 //
-// Pages は www.fugafuga.org (カスタム ドメイン) で HTTPS + CORS (*) を直接配信
-// する。ciniml.github.io は http:// へ 301 する (デバイス配信の HTTP ページなら
-// 追従できるが、リダイレクト+CORS を避けてカスタム ドメインを直に叩く)。
+// Pages is served directly over HTTPS + CORS (*) from www.fugafuga.org (the custom
+// domain). ciniml.github.io 301s to http:// (an HTTP page served by the device could
+// follow that, but we hit the custom domain directly to avoid the redirect plus CORS).
 const VOICE_PAGES_BASE = 'https://www.fugafuga.org/stackchan-idf';
 
-// マニフェストをブラウザが直接取得してカタログ ドロップダウンを埋める。
+// The browser fetches the manifest itself and fills the catalog dropdown.
 async function loadHmmCatalog() {
   const sel = $('hmm-voice-catalog');
   try {
@@ -1280,7 +1281,7 @@ async function loadHmmCatalog() {
     hmmCatalog = Array.isArray(m.voices) ? m.voices : [];
     sel.innerHTML = '';
     if (!hmmCatalog.length) {
-      sel.innerHTML = '<option value="">— 配布ボイスなし —</option>';
+      sel.innerHTML = '<option value="">— No published voices —</option>';
       return;
     }
     for (const v of hmmCatalog) {
@@ -1290,10 +1291,10 @@ async function loadHmmCatalog() {
       sel.appendChild(o);
     }
     showHmmAttribution(sel.value);
-    // 名前が引けるようになったので状態表示を更新。
+    // Names can be resolved now, so refresh the status line.
     refreshHmmVoiceStatus();
   } catch (e) {
-    sel.innerHTML = '<option value="">— 一覧取得失敗 (ネット未接続?) —</option>';
+    sel.innerHTML = '<option value="">— Could not load the list (offline?) —</option>';
   }
 }
 
@@ -1303,25 +1304,25 @@ function showHmmAttribution(id) {
 }
 $('hmm-voice-catalog').addEventListener('change', (e) => showHmmAttribution(e.target.value));
 
-// 取得ボタン: ブラウザが Pages から .htsvoice をダウンロード (進捗表示付き)
-// → そのバイト列を /api/hmm-voice に POST してデバイスにインストール。
+// Download button: the browser fetches the .htsvoice from Pages (with progress)
+// and POSTs those bytes to /api/hmm-voice to install them on the device.
 $('btn-hmm-voice-fetch').addEventListener('click', async () => {
   const id = $('hmm-voice-catalog').value;
-  if (!id) { log('取得するボイスを選択してください', 'err'); return; }
+  if (!id) { log('Choose a voice to download', 'err'); return; }
   const v = hmmCatalog.find((x) => x.id === id);
-  // マニフェストの url は base 相対 (例 "voices/mei.htsvoice")。
+  // The manifest url is relative to the base (for example "voices/mei.htsvoice").
   const voiceUrl = `${VOICE_PAGES_BASE}/${(v && v.url) ? v.url : `voices/${id}.htsvoice`}`;
   const btn = $('btn-hmm-voice-fetch');
   const old = btn.textContent;
   const fs = $('hmm-voice-fetch-status');
   btn.disabled = true;
-  btn.textContent = '取得中…';
+  btn.textContent = 'Downloading…';
   fs.hidden = false;
-  fs.textContent = `${id} をダウンロード中…`;
+  fs.textContent = `Downloading ${id}…`;
   try {
-    // 1) ブラウザが Pages から直接ダウンロード (進捗はストリームで)。
+    // 1) The browser downloads straight from Pages (progress comes from the stream).
     const dl = await fetch(voiceUrl, { cache: 'no-store' });
-    if (!dl.ok) throw new Error(`ダウンロード HTTP ${dl.status}`);
+    if (!dl.ok) throw new Error(`Download HTTP ${dl.status}`);
     const total = Number(dl.headers.get('content-length')) || (v && v.size) || 0;
     let received = 0;
     const chunks = [];
@@ -1331,25 +1332,25 @@ $('btn-hmm-voice-fetch').addEventListener('click', async () => {
       if (done) break;
       chunks.push(value);
       received += value.length;
-      if (total) fs.textContent = `ダウンロード中 ${Math.round(received * 100 / total)}%  (${Math.round(received/1024)} / ${Math.round(total/1024)} KiB)`;
+      if (total) fs.textContent = `Downloading ${Math.round(received * 100 / total)}%  (${Math.round(received/1024)} / ${Math.round(total/1024)} KiB)`;
     }
     const blob = new Blob(chunks);
     const buf = await blob.arrayBuffer();
-    // 2) デバイスに転送してインストール (TLS 不要のアップロード経路)。
-    fs.textContent = `デバイスへ転送中… (${Math.round(buf.byteLength/1024)} KiB)`;
+    // 2) Transfer to the device and install (upload path, no TLS).
+    fs.textContent = `Sending to the device… (${Math.round(buf.byteLength/1024)} KiB)`;
     const up = await fetch('/api/hmm-voice', {
       method: 'POST',
       headers: { 'Content-Type': 'application/octet-stream' },
       body: buf,
     });
     const body = await up.text();
-    if (!up.ok) throw new Error(`インストール HTTP ${up.status}: ${body}`);
+    if (!up.ok) throw new Error(`Install HTTP ${up.status}: ${body}`);
     const st = JSON.parse(body);
-    fs.textContent = `インストール完了 (${Math.round((st.stored||0)/1024)} KiB)`;
-    log(`ボイス取得+インストール完了: ${id}`, 'ok');
+    fs.textContent = `Installed (${Math.round((st.stored||0)/1024)} KiB)`;
+    log(`Voice downloaded and installed: ${id}`, 'ok');
   } catch (e) {
-    fs.textContent = '取得失敗: ' + e.message;
-    log('ボイス取得失敗: ' + e.message, 'err');
+    fs.textContent = 'Download failed: ' + e.message;
+    log('Voice download failed: ' + e.message, 'err');
   } finally {
     btn.textContent = old;
     btn.disabled = false;
@@ -1358,11 +1359,11 @@ $('btn-hmm-voice-fetch').addEventListener('click', async () => {
 });
 $('btn-hmm-voice-upload').addEventListener('click', async () => {
   const f = $('hmm-voice-file').files[0];
-  if (!f) { log('HMM ボイス: ファイルを選択してください', 'err'); return; }
+  if (!f) { log('HMM voice: choose a file', 'err'); return; }
   const btn = $('btn-hmm-voice-upload');
   btn.disabled = true;
   const old = btn.textContent;
-  btn.textContent = '送信中…';
+  btn.textContent = 'Sending…';
   try {
     const r = await fetch('/api/hmm-voice', {
       method: 'POST',
@@ -1372,9 +1373,9 @@ $('btn-hmm-voice-upload').addEventListener('click', async () => {
     const body = await r.text();
     if (!r.ok) throw new Error(`HTTP ${r.status}: ${body}`);
     const st = JSON.parse(body);
-    log(`HMM ボイス登録 (${Math.round(st.stored/1024)} KiB)`, 'ok');
+    log(`HMM voice installed (${Math.round(st.stored/1024)} KiB)`, 'ok');
   } catch (e) {
-    log('HMM ボイス登録失敗: ' + e.message, 'err');
+    log('HMM voice install failed: ' + e.message, 'err');
   } finally {
     btn.textContent = old;
     btn.disabled = false;
@@ -1382,13 +1383,13 @@ $('btn-hmm-voice-upload').addEventListener('click', async () => {
   }
 });
 $('btn-hmm-voice-clear').addEventListener('click', async () => {
-  if (!confirm('HMM ボイスを削除します。よろしいですか?')) return;
+  if (!confirm('Delete the HMM voice?')) return;
   try {
     const r = await fetch('/api/hmm-voice/clear', { method: 'POST' });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    log('HMM ボイス削除', 'ok');
+    log('HMM voice deleted', 'ok');
   } catch (e) {
-    log('HMM ボイス削除失敗: ' + e.message, 'err');
+    log('Failed to delete the HMM voice: ' + e.message, 'err');
   }
   refreshHmmVoiceStatus();
 });
@@ -1438,7 +1439,7 @@ async function refresh() {
     if (banner) banner.hidden = !s.provisioning_mode;
     // Pre-fill the release-tag input with the running firmware version so
     // the most common interaction (reapply / re-flash same tag) is just
-    // "click 適用". Tags that don't yet exist will surface as the device
+    // "click Apply". Tags that don't yet exist will surface as the device
     // worker's "HTTP status 404" / "no Content-Length" error after submit.
     if (s.firmware && s.firmware !== 'unknown' && !$('ota-release-tag').value) {
       $('ota-release-tag').value = s.firmware;
@@ -1488,21 +1489,21 @@ async function refresh() {
     $('bat-gauge-enabled').checked = (s.battery_gauge_enabled !== false); // default on if absent
     $('startup-arpeggio-enabled').checked = (s.startup_arpeggio_enabled !== false); // default on if absent
     $('servo-enabled').checked = (s.servo_enabled !== false); // default on if absent
-    $('mcp-token-state').textContent = s.has_mcp_token ? '設定済' : '未設定';
+    $('mcp-token-state').textContent = s.has_mcp_token ? 'Set' : 'Not set';
     // Device name + auth password (auth password is write-only — never
     // returned, only a has_* flag).
     $('device-name').value = s.device_name || '';
     $('device-name').dataset.initial = s.device_name || '';
     $('auth-password-state').textContent = s.has_auth_password
-      ? '(設定済 — 変更しない場合は空欄)'
-      : '(未設定 — 空欄なら認証なし)';
+      ? '(set — leave blank to keep)'
+      : '(not set — blank means no password)';
     // ffmpeg send examples. This page is served by the device, so its own
     // hostname is the RTP destination.
     const h = location.hostname || (s.ip || '');
     $('rtp-audio-cmd').textContent =
-      `# L16 (非圧縮)  udp/6970\n` +
+      `# L16 (uncompressed)  udp/6970\n` +
       `ffmpeg -re -i IN -ac 1 -ar 48000 -c:a pcm_s16be -f rtp rtp://${h}:6970\n` +
-      `# AAC (圧縮)    udp/6972\n` +
+      `# AAC (compressed)    udp/6972\n` +
       `ffmpeg -re -i IN -ac 1 -ar 48000 -c:a aac -f rtp rtp://${h}:6972\n` +
       `# mu-law (OBS)  udp/6970\n` +
       `ffmpeg -re -i IN -ac 1 -ar 8000 -c:a pcm_mulaw -f rtp rtp://${h}:6970`;
@@ -1529,17 +1530,17 @@ async function refresh() {
 
     if (s.wifi_connected) {
       setDot('wifi-dot', 'wifi-connected');
-      $('wifi-label').textContent = 'Wi-Fi: 接続中';
+      $('wifi-label').textContent = 'Wi-Fi: connected';
     } else {
       setDot('wifi-dot', '');
       $('wifi-label').textContent = 'Wi-Fi: —';
     }
     setDot('http-dot', 'http-connected');
-    $('http-label').textContent = 'HTTP 接続中';
+    $('http-label').textContent = 'HTTP connected';
     $('btn-ota').disabled = false;
-    // Apply 成功後はボタンを無効化したままにしている (再起動待ち)。デバイスが
-    // 戻って状態取得が通ったここで再有効化しないと、ページを開き直さない限り
-    // 保存 & 再起動が二度と押せない。
+    // After a successful Apply the button stays disabled while we wait for the
+    // restart. Re-enable it here, once status can be read again, or Save and
+    // restart can never be pressed without reloading the page.
     $('btn-apply').disabled = false;
     // Release fetch needs the device's STA uplink to reach GitHub Pages.
     // In AP (provisioning) mode STA is unassociated, so disable the release
@@ -1554,14 +1555,14 @@ async function refresh() {
     // Kick off a versions.json fetch in the background. The endpoint
     // proxies GitHub Pages through the device's STA link, so it works
     // from AP-mode iOS where the browser can't reach github directly.
-    // Failure (STA down) leaves the dropdown showing its "取得失敗"
+    // Failure (STA down) leaves the dropdown showing its "could not load"
     // placeholder — manual tag entry still works.
     loadReleaseVersions();
-    log('状態取得 OK', 'ok');
+    log('Status loaded', 'ok');
   } catch (e) {
     setDot('http-dot', 'http-error');
-    $('http-label').textContent = '接続失敗';
-    log('状態取得失敗: ' + e.message, 'err');
+    $('http-label').textContent = 'Connection failed';
+    log('Failed to load status: ' + e.message, 'err');
   }
 }
 
@@ -1584,16 +1585,16 @@ async function apply() {
     const servoEn = $('servo-enabled').checked;
     const jtts = readJttsForm();
 
-    if (ssid)      { await postText('/api/ssid', ssid);                       log('SSID 送信', 'ok'); }
-    if (pass)      { await postText('/api/password', pass);                   log('パスワード送信', 'ok'); }
-    if (apiKey)    { await postText('/api/api-key', apiKey);                  log('OpenAI キー送信', 'ok'); }
-    if (geminiKey) { await postText('/api/gemini-api-key', geminiKey);        log('Gemini キー送信', 'ok'); }
+    if (ssid)      { await postText('/api/ssid', ssid);                       log('SSID sent', 'ok'); }
+    if (pass)      { await postText('/api/password', pass);                   log('Password sent', 'ok'); }
+    if (apiKey)    { await postText('/api/api-key', apiKey);                  log('OpenAI key sent', 'ok'); }
+    if (geminiKey) { await postText('/api/gemini-api-key', geminiKey);        log('Gemini key sent', 'ok'); }
     const xaiKey = $('xai-apikey').value;
-    if (xaiKey)    { await postText('/api/xai-api-key', xaiKey);             log('xAI キー送信', 'ok'); }
+    if (xaiKey)    { await postText('/api/xai-api-key', xaiKey);             log('xAI key sent', 'ok'); }
     const xzUrl = $('xiaozhi-url').value.trim();
     const xzToken = $('xiaozhi-token').value;
-    if (xzUrl)     { await postText('/api/xiaozhi-url', xzUrl);               log('XiaoZhi URL 送信', 'ok'); }
-    if (xzToken)   { await postText('/api/xiaozhi-token', xzToken);           log('XiaoZhi トークン送信', 'ok'); }
+    if (xzUrl)     { await postText('/api/xiaozhi-url', xzUrl);               log('XiaoZhi URL sent', 'ok'); }
+    if (xzToken)   { await postText('/api/xiaozhi-token', xzToken);           log('XiaoZhi token sent', 'ok'); }
     await postText('/api/provider', provider);
     await postText('/api/operation-mode', $('operation-mode').value);
     await postText('/api/audio-output', $('audio-output').value);
@@ -1603,14 +1604,14 @@ async function apply() {
     const devName = $('device-name').value;
     if (devName !== ($('device-name').dataset.initial || '')) {
       await postText('/api/device-name', devName);
-      log('デバイス名送信', 'ok');
+      log('Device name sent', 'ok');
     }
     // Auth password: push when the user typed something OR explicitly hit
-    // "クリア" (dataset.cleared = 1 → send empty string = disable auth).
+    // "Clear" (dataset.cleared = 1 → send empty string = disable auth).
     const authEl = $('auth-password');
     if (authEl.value || authEl.dataset.cleared === '1') {
       await postText('/api/auth-password', authEl.value);
-      log(authEl.value ? '認証パスワード送信' : '認証パスワード クリア', 'ok');
+      log(authEl.value ? 'Password sent' : 'Password cleared', 'ok');
       delete authEl.dataset.cleared;
     }
     await postText('/api/openai-enabled', enabled ? '1' : '0');
@@ -1628,33 +1629,33 @@ async function apply() {
     const mcpEl = $('mcp-token');
     if (mcpEl.value || mcpEl.dataset.cleared === '1') {
       await postText('/api/mcp-token', mcpEl.value);
-      log('MCP API トークン送信', 'ok');
+      log('MCP API token sent', 'ok');
       mcpEl.value = '';
       delete mcpEl.dataset.cleared;
     }
-    if (jtts)      { await postText('/api/jtts-config', jtts);                log('jtts 設定送信', 'ok'); }
+    if (jtts)      { await postText('/api/jtts-config', jtts);                log('jtts settings sent', 'ok'); }
     // LT timekeeper: send whatever's in the form so Apply persists it
     // (the POST stages it server-side; /api/apply writes NVS).
     await sendLtConfig();
     // Servo limits: send the canonical JSON every Apply (cheap; server-side merge ignores no-ops).
-    await postText('/api/servo-limits', servoCal.formJson());                 log('サーボ設定送信', 'ok');
+    await postText('/api/servo-limits', servoCal.formJson());                 log('Servo settings sent', 'ok');
     // System prompt: send only when changed (empty after a change = reset to
     // the firmware default; unchanged = leave the stored prompt untouched).
     const sysPrompt = $('system-prompt').value;
     if (sysPrompt !== ($('system-prompt').dataset.initial ?? '')) {
-      await postText('/api/system-prompt', sysPrompt);                        log('システムプロンプト送信', 'ok');
+      await postText('/api/system-prompt', sysPrompt);                        log('System prompt sent', 'ok');
     }
     const convHeaders = $('conv-headers').value;
     if (convHeaders !== ($('conv-headers').dataset.initial ?? '')) {
-      await postText('/api/conv-headers', convHeaders);                       log('追加 HTTP ヘッダ送信', 'ok');
+      await postText('/api/conv-headers', convHeaders);                       log('Extra HTTP headers sent', 'ok');
     }
 
     await postText('/api/apply', '');
-    log('Apply 完了 — デバイスは ~200ms 後に再起動します', 'ok');
+    log('Apply finished — the device restarts in about 200 ms', 'ok');
     setDot('http-dot', '');
-    $('http-label').textContent = '再起動中';
+    $('http-label').textContent = 'Restarting';
   } catch (e) {
-    log('Apply 失敗: ' + e.message, 'err');
+    log('Apply failed: ' + e.message, 'err');
     $('btn-apply').disabled = false;
   }
 }
@@ -1679,9 +1680,9 @@ function fmtBytes(n) {
 
 async function startOta() {
   const file = $('ota-file').files[0];
-  if (!file) { log('ファイル未選択', 'err'); return; }
+  if (!file) { log('No file selected', 'err'); return; }
   if (!file.name.toLowerCase().endsWith('.bin')) {
-    log('firmware.bin を選んでください (ZIP 非対応)', 'err');
+    log('Choose a firmware.bin (ZIP is not supported)', 'err');
     return;
   }
 
@@ -1691,18 +1692,18 @@ async function startOta() {
   const bar = $('ota-bar-fill');
   const stats = $('ota-stats');
   bar.style.width = '0';
-  stats.textContent = '準備中…';
+  stats.textContent = 'Preparing…';
   otaCancel = false;
 
   const t0 = performance.now();
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
-    log(`OTA 開始: ${fmtBytes(bytes.length)}`);
+    log(`OTA started: ${fmtBytes(bytes.length)}`);
 
     await postText('/api/ota/control', JSON.stringify({ op: 'begin', size: bytes.length }));
 
     for (let off = 0; off < bytes.length; off += OTA_CHUNK_SIZE) {
-      if (otaCancel) throw new Error('中断');
+      if (otaCancel) throw new Error('Cancelled');
       const slice = bytes.subarray(off, Math.min(off + OTA_CHUNK_SIZE, bytes.length));
       await postBinary('/api/ota/data', slice);
       const pct = ((off + slice.length) * 100 / bytes.length);
@@ -1714,12 +1715,12 @@ async function startOta() {
 
     await postText('/api/ota/control', JSON.stringify({ op: 'end' }));
     bar.style.width = '100%';
-    stats.textContent = '完了 — 再起動します';
-    log('OTA 完了 — 新ファームに再起動', 'ok');
+    stats.textContent = 'Done — restarting';
+    log('OTA finished — restarting into the new firmware', 'ok');
   } catch (e) {
-    log('OTA 失敗: ' + e.message, 'err');
+    log('OTA failed: ' + e.message, 'err');
     try { await postText('/api/ota/control', JSON.stringify({ op: 'abort' })); } catch {}
-    stats.textContent = '失敗: ' + e.message;
+    stats.textContent = 'Failed: ' + e.message;
   } finally {
     $('btn-ota').disabled = false;
     $('btn-refresh').disabled = false;
@@ -1748,17 +1749,17 @@ async function loadReleaseVersions() {
       const opt = document.createElement('option');
       opt.value = v.tag;
       // Suffix the currently-running tag so the user can spot it.
-      opt.textContent = (v.tag === runningFw) ? `${v.tag}  (現在)` : v.tag;
+      opt.textContent = (v.tag === runningFw) ? `${v.tag}  (current)` : v.tag;
       // Default to the newest tag that isn't the one we're already on.
       if (idx === 0 && v.tag !== runningFw) opt.selected = true;
       sel.appendChild(opt);
     });
-    // Push the selected tag into the text input so 適用 works with one click.
+    // Push the selected tag into the text input so Apply works with one click.
     if (sel.value) $('ota-release-tag').value = sel.value;
     releaseVersionsLoaded = true;
-    log(`release tag ${arr.length} 件取得`, 'ok');
+    log(`Loaded ${arr.length} release tags`, 'ok');
   } catch (e) {
-    sel.innerHTML = '<option value="">— tag 取得失敗 (STA down?) —</option>';
+    sel.innerHTML = '<option value="">— Could not load tags (STA down?) —</option>';
     // Non-fatal — user can still manually type a tag.
   }
 }
@@ -1770,7 +1771,7 @@ async function loadReleaseVersions() {
 // into, so the visual feedback is unified.
 async function startReleaseOta() {
   const tag = $('ota-release-tag').value.trim();
-  if (!tag) { log('tag を入力してください (例: v0.7.3)', 'err'); return; }
+  if (!tag) { log('Enter a tag (for example v0.7.3)', 'err'); return; }
 
   $('btn-ota').disabled = true;
   $('btn-ota-release').disabled = true;
@@ -1779,7 +1780,7 @@ async function startReleaseOta() {
   const bar = $('ota-bar-fill');
   const stats = $('ota-stats');
   bar.style.width = '0';
-  stats.textContent = `release ${tag} を device 側で取得中…`;
+  stats.textContent = `Fetching release ${tag} on the device…`;
 
   try {
     const r = await fetch('/api/ota/release', {
@@ -1791,7 +1792,7 @@ async function startReleaseOta() {
       const t = await r.text();
       throw new Error(`HTTP ${r.status}: ${t}`);
     }
-    log(`release fetch 開始: ${tag}`, 'ok');
+    log(`Release fetch started: ${tag}`, 'ok');
 
     // Poll /api/ota/status until phase != idle and != receiving. The worker
     // updates state through the same ota.cpp dispatcher the BLE / local-
@@ -1806,8 +1807,8 @@ async function startReleaseOta() {
         // Treat as success; the new firmware will re-attach to STA + Wi-Fi
         // and the page will reload manually.
         bar.style.width = '100%';
-        stats.textContent = '完了 — device 再起動中';
-        log('release OTA 完了 — 新ファームに再起動', 'ok');
+        stats.textContent = 'Done — device restarting';
+        log('Release OTA finished — restarting into the new firmware', 'ok');
         return;
       }
       if (s.state === 'receiving' && s.total > 0) {
@@ -1818,23 +1819,23 @@ async function startReleaseOta() {
           // Detect a stalled worker (network problem). After ~30 s of no
           // progress, surface a warning but don't kill the transfer —
           // recovery is possible.
-          if (++stagnantTicks === 38) log('進捗停止 (STA リンク不調?)', 'err');
+          if (++stagnantTicks === 38) log('Progress stalled (STA link trouble?)', 'err');
         } else {
           stagnantTicks = 0;
           lastReceived = s.received;
         }
       } else if (s.state === 'done') {
         bar.style.width = '100%';
-        stats.textContent = '完了 — device 再起動中';
-        log('release OTA 完了 — 新ファームに再起動', 'ok');
+        stats.textContent = 'Done — device restarting';
+        log('Release OTA finished — restarting into the new firmware', 'ok');
         return;
       } else if (s.state === 'failed') {
         throw new Error(s.error || 'unknown');
       }
     }
   } catch (e) {
-    log('release OTA 失敗: ' + e.message, 'err');
-    stats.textContent = '失敗: ' + e.message;
+    log('Release OTA failed: ' + e.message, 'err');
+    stats.textContent = 'Failed: ' + e.message;
   } finally {
     $('btn-ota').disabled = false;
     $('btn-ota-release').disabled = false;
@@ -1851,8 +1852,8 @@ async function startReleaseOta() {
 // live}) is normalised to the shared {ok, saved, note, raw} shape here.
 StackchanSettings.setupDslEditor({
   isConnected: () => true,
-  notConnectedMsg: '未接続',
-  compilerMissingMsg: 'DSL コンパイラ バンドルが読込み失敗 (firmware ビルド不一致の可能性)',
+  notConnectedMsg: 'Not connected',
+  compilerMissingMsg: 'The DSL compiler bundle failed to load (the firmware build may not match)',
   async send(u8) {
     const r = await fetch('/api/avatar-dsl', {
       method: 'POST',
@@ -1867,7 +1868,7 @@ StackchanSettings.setupDslEditor({
       return {
         ok: true,
         saved: parsed.saved,
-        note: parsed.live === false ? ' (NVS のみ書込、live 反映は失敗)' : '',
+        note: parsed.live === false ? ' (written to NVS only; the live update failed)' : '',
         raw: body,
       };
     }
@@ -1899,7 +1900,7 @@ async function cameraCapture(query) {
   const btn = $('btn-camera-capture');
   const msg = $('camera-msg');
   btn.disabled = true;
-  msg.textContent = '撮影中… (~1 秒)';
+  msg.textContent = 'Capturing… (about 1 second)';
   try {
     const r = await fetch('/api/camera/capture' + (query || ''), { cache: 'no-store' });
     if (!r.ok) throw new Error('HTTP ' + r.status + ': ' + await r.text());
@@ -1976,10 +1977,10 @@ async function cameraCapture(query) {
     }
     $('btn-camera-save').disabled = false;
     msg.textContent = `${w}×${h} ${fmt} — ${new Date().toLocaleTimeString()}`;
-    log('カメラ撮影 OK (' + fmt + ')', 'ok');
+    log('Camera capture OK (' + fmt + ')', 'ok');
   } catch (e) {
-    msg.textContent = '失敗: ' + e.message;
-    log('カメラ撮影失敗: ' + e.message, 'err');
+    msg.textContent = 'Failed: ' + e.message;
+    log('Camera capture failed: ' + e.message, 'err');
   } finally {
     btn.disabled = false;
   }
@@ -2017,7 +2018,7 @@ function cameraSaveRawPgm() {
 // decimal; results echo into the value box + the log.
 function cameraRegParse(id) {
   const v = parseInt($(id).value.trim(), $(id).value.trim().startsWith('0x') ? 16 : 10);
-  if (!Number.isFinite(v) || v < 0 || v > 255) throw new Error($(id).value + ' は 0..255 で指定してください');
+  if (!Number.isFinite(v) || v < 0 || v > 255) throw new Error($(id).value + ' must be from 0 to 255');
   return v;
 }
 async function cameraRegAccess(write) {
@@ -2037,7 +2038,7 @@ async function cameraRegAccess(write) {
     $('camera-reg-value').value = '0x' + j.value.toString(16).padStart(2, '0');
     log(`reg P${j.page}:0x${j.reg.toString(16).padStart(2, '0')} ${write ? '←' : '='} 0x${j.value.toString(16).padStart(2, '0')}`, 'ok');
   } catch (e) {
-    log('レジスタ アクセス失敗: ' + e.message, 'err');
+    log('Register access failed: ' + e.message, 'err');
   }
 }
 
@@ -2048,17 +2049,18 @@ $('btn-camera-save').addEventListener('click', cameraSavePng);
 $('btn-camera-save-raw').addEventListener('click', cameraSaveRawPgm);
 $('btn-camera-reg-read').addEventListener('click', () => cameraRegAccess(false));
 $('btn-camera-reg-write').addEventListener('click', () => cameraRegAccess(true));
-// Dropdown → text input sync so 手入力 and dropdown selection stay coherent.
+// Dropdown → text input sync so typing and the dropdown stay coherent.
 $('ota-release-select').addEventListener('change', (e) => {
   if (e.target.value) $('ota-release-tag').value = e.target.value;
 });
 
 refresh();
 
-// 設定ごとの「再起動が必要 / 即時反映」バッジを /api/reboot-required から
-// データ駆動で付与する。ファーム側 registry の needs_reboot が唯一の情報源なので
-// 手書きヒントのように陳腐化しない。BADGE_FIELDS = registry id → 対象コントロールの
-// DOM id。checkbox は toggle-label ごと、input/select はコントロール直後に置く。
+// Stamp a "restart required / applies immediately" badge from /api/reboot-required.
+// The firmware registry's needs_reboot flag is the only source, so the badges do
+// not go stale the way a handwritten hint would. BADGE_FIELDS maps a registry id
+// to the control's DOM id. Checkboxes are badged with their toggle-label; inputs
+// and selects are badged just after the control.
 const BADGE_FIELDS = {
   'ssid':'ssid', 'password':'password', 'provider':'provider',
   'operation-mode':'operation-mode', 'audio-output':'audio-output',
@@ -2082,7 +2084,7 @@ async function stampRebootBadges() {
     const need = reboot.has(rid);
     const b = document.createElement('span');
     b.className = 'reboot-badge';
-    b.textContent = need ? '⟳ 再起動が必要' : '⚡ 即時反映';
+    b.textContent = need ? '⟳ Restart required' : '⚡ Applies now';
     b.style.cssText = 'display:inline-block;margin:.15em 0 0 .1em;font-size:.72em;' +
       'padding:.05em .45em;border-radius:4px;vertical-align:middle;' +
       (need ? 'background:#fdecea;color:#b71c1c;' : 'background:#e8f5e9;color:#1b5e20;');
@@ -2091,10 +2093,10 @@ async function stampRebootBadges() {
 }
 stampRebootBadges();
 
-// Android の captive-portal ミニブラウザ (CaptivePortalLogin WebView) は
-// <input type="file"> のファイルピッカーを実装しないため、ローカル OTA の
-// 「ファイル選択」が無反応になる。UA が Android のときは上の注記を表示して
-// Chrome で開き直すよう促す。iOS / PC Chrome には出さない。
+// Android's captive-portal mini-browser (CaptivePortalLogin WebView) does not
+// implement the file picker for <input type="file">, so local OTA's Choose file
+// does nothing. When the UA is Android, show the note above and ask the user to
+// reopen the page in Chrome. Do not show it on iOS or desktop Chrome.
 (function warnAndroidFilePicker() {
   const note = document.getElementById('ota-android-cpl-note');
   if (!note) return;
@@ -2123,7 +2125,7 @@ async function loadMicLipGain() {
     $('mic-lip-output-value').textContent = String(outPct);
     micLipLoaded = true;
   } catch (e) {
-    log(`mic-lip-gain 読み出し失敗: ${e.message}`, 'err');
+    log(`Failed to read mic-lip-gain: ${e.message}`, 'err');
   }
 }
 
@@ -2137,7 +2139,7 @@ async function writeMicLipGain() {
       body: JSON.stringify({ input_pct: inPct, output_pct: outPct }),
     });
   } catch (e) {
-    log(`mic-lip-gain 書き込み失敗: ${e.message}`, 'err');
+    log(`Failed to write mic-lip-gain: ${e.message}`, 'err');
   }
 }
 
@@ -2174,7 +2176,7 @@ async function loadSpeakerVolume() {
     $('speaker-volume-value').textContent = String(pct);
     speakerVolumeLoaded = true;
   } catch (e) {
-    log(`speaker-volume 読み出し失敗: ${e.message}`, 'err');
+    log(`Failed to read speaker volume: ${e.message}`, 'err');
   }
 }
 
@@ -2190,7 +2192,7 @@ async function writeSpeakerVolume() {
       body: String(pct),
     });
   } catch (e) {
-    log(`speaker-volume 書き込み失敗: ${e.message}`, 'err');
+    log(`Failed to write speaker volume: ${e.message}`, 'err');
   }
 }
 
@@ -2221,12 +2223,12 @@ async function sayJtts(text) {
       body: text,
     });
     if (r.ok) {
-      log(`jtts 試し発話: 「${text}」`, 'ok');
+      log(`jtts test speech: "${text}"`, 'ok');
     } else {
-      log(`jtts 試し発話 失敗: HTTP ${r.status}`, 'err');
+      log(`jtts test speech failed: HTTP ${r.status}`, 'err');
     }
   } catch (e) {
-    log(`jtts 試し発話 失敗: ${e.message}`, 'err');
+    log(`jtts test speech failed: ${e.message}`, 'err');
   }
 }
 

@@ -17,7 +17,7 @@ namespace {
 // --- Adapters over the existing overlay modules ---------------------------
 
 // SoftAP provisioning QR screen. Draws straight to the panel (M5GFX::qrcode)
-// and swallows every tap while AP mode is up (the on-screen 終了 button is
+// and swallows every tap while AP mode is up (the on-screen Stop button is
 // the dismiss path on touch boards).
 class ApScreen final : public Screen {
 public:

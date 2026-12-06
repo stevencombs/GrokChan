@@ -46,6 +46,7 @@ set(_main_srcs
     "diag.cpp"
     "hang_diag.cpp"
     "face_config.cpp"
+    "framed_face.cpp"
     "i2c_dump.cpp"
     "led_task.cpp"
     "lt_timer.cpp"

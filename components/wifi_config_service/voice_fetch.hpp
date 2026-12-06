@@ -1,19 +1,21 @@
 // SPDX-FileCopyrightText: 2026 Kenta IDA <fuga@fugafuga.org>
 // SPDX-License-Identifier: BSL-1.0
 //
-// HMM ボイス (.htsvoice) を GitHub Pages からダウンロードして flash の voice
-// パーティションへインストールする。
+// Download an HMM voice (.htsvoice) from GitHub Pages and install it on the
+// voice partition in flash.
 //
-// 同期実行: 内部 RAM は steady-state で断片化していて (最大空きブロック ~10 KiB)
-// mbedTLS ハンドシェイク + hts パースに要る 16 KiB 連続の内部スタックを実行時に
-// 確保できない。そこでワーカー タスクを作らず、ボート時に確保済みの httpd タスク
-// スタック (16 KiB 内部、start_http_server で設定) 上でダウンロード+インストール
-// を同期で行う。呼び出し (POST /api/hmm-voice/fetch) はその間ブロックする。
+// Synchronous on purpose: internal RAM is fragmented at steady state (the
+// largest free block is about 10 KiB), so a 16 KiB contiguous internal stack
+// for the mbedTLS handshake and the hts parse cannot be allocated at runtime.
+// There is no worker task. Download and install run on the httpd task stack
+// reserved at boot (16 KiB internal, set in start_http_server). The caller
+// (POST /api/hmm-voice/fetch) blocks for that whole time.
 //
-// SSRF 回避のため URL は組み立て固定: 呼び出し側が渡すのは検証済みボイス ID
-// (英数 . _ -、".." 不可) のみで、デバイスが
+// The URL is assembled here so a caller cannot point it elsewhere. The caller
+// passes only a checked voice id (letters, digits, . _ -, no ".."), and the
+// device builds
 //   https://sefuzhou770801-hub.github.io/groki-bot/voices/<id>.htsvoice
-// を自分で組む。マニフェスト voices.json も同じホストから取得して UI に渡す。
+// itself. The voices.json manifest comes from the same host and is handed to the UI.
 
 #pragma once
 
@@ -24,17 +26,17 @@
 
 namespace stackchan::wifi_config::voice_fetch {
 
-// ボイスをインストールするコールバック。ダウンロードした .htsvoice の生バイトを
-// 受け取り、成功で nullptr、失敗で静的エラー文字列 (= HmmVoiceSink と同型)。
+// Install callback. Receives the raw .htsvoice bytes. nullptr on success,
+// otherwise a static error string (same shape as HmmVoiceSink).
 using InstallFn = std::function<const char*(const std::uint8_t* data, std::size_t len)>;
 
-// voices/<id>.htsvoice を同期ダウンロードして install_fn でインストールする。
-// 成功で nullptr、失敗で静的エラー文字列 (HTTP レスポンスにそのまま使える)。
-// 呼び出しスレッド (httpd タスク) を数〜数十秒ブロックする。
+// Download voices/<id>.htsvoice and install it with install_fn.
+// nullptr on success, otherwise a static error string for the HTTP response.
+// Blocks the calling thread (the httpd task) for several to tens of seconds.
 const char* fetch_and_install(const std::string& voice_id, const InstallFn& install);
 
-// Pages の voices.json (配布ボイス一覧マニフェスト) を同期 HTTPS 取得して out に
-// 書く。成功で true。
+// Fetch the Pages voices.json manifest over HTTPS and write it to out.
+// Returns true on success.
 bool fetch_manifest(std::string& out);
 
 }  // namespace stackchan::wifi_config::voice_fetch

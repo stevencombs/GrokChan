@@ -1,18 +1,18 @@
 # SPDX-FileCopyrightText: 2026 Kenta IDA <fuga@fugafuga.org>
 # SPDX-License-Identifier: BSL-1.0
-"""pack_jvox: モーラ単位 WAV 群から .jvox (単位連結 TTS 用音声 DB) を作る。
+"""pack_jvox: build a .jvox voice DB (unit-selection TTS) from per-mora WAVs.
 
 Usage:
     python3 pack_jvox.py [--adpcm] <unit_dir> <out.jvox>
 
-<unit_dir> には index.tsv (key_hex \t kana \t filename [\t f0_hint]) と
-16 kHz mono i16 の WAV 群を置く。各単位についてピッチマーク (声門閉鎖近傍の
-負ピーク列) を抽出してパックする。フォーマットは
-components/jtts/include/jtts/jvox.hpp のコメントが正。
+<unit_dir> holds index.tsv (key_hex, kana, filename, optional f0_hint) and
+16 kHz mono int16 WAVs. For each unit this extracts pitch marks (the negative
+peaks near glottal closure) and packs them. The format comment in
+components/jtts/include/jtts/jvox.hpp is the source of truth.
 
---adpcm: pcm ブロックを IMA-ADPCM 4bit (codec=1) で格納する。実機への転送/
-NVS 保存用 (~1/4 サイズ、NVS blob 上限 508 KB に収まる)。デバイスはロード時
-に codec=0 へ展開する。
+--adpcm stores the pcm block as IMA-ADPCM 4-bit (codec=1). That is the form
+for transfer to the device and NVS (about a quarter of the size, under the
+508 KB NVS blob cap). The device expands it to codec=0 on load.
 """
 
 import struct

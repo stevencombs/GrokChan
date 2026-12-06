@@ -39,20 +39,20 @@ enum class OperationMode : std::uint8_t {
     MicLipSync   = 0,
     JttsRandom   = 1,
     Conversation = 2,
-    AsrLocal     = 3,  // オンデバイス ローカル音声 (esp-sr WakeNet)。cores3 + 内蔵マイク限定
-    EspNowRemote = 4,  // M5Stack 公式 Stack-chan 互換の ESP-NOW リモコン受信 (頭部を遠隔操作)。
-                       // WiFi は固定チャネル (AP 非接続) のため httpd/会話は起動しない。
-                       // CONFIG_STACKCHAN_ESPNOW_REMOTE_ENABLED の時のみ選択肢に出る。
+    AsrLocal     = 3,  // On-device speech (esp-sr WakeNet). cores3 with the built-in mic only.
+    EspNowRemote = 4,  // ESP-NOW remote compatible with official M5Stack Stack-chan (drives the head).
+                       // Wi-Fi stays on a fixed channel with no AP, so httpd and conversation do not start.
+                       // Shown only when CONFIG_STACKCHAN_ESPNOW_REMOTE_ENABLED.
 };
 
-// OperationMode の表示・選択に関する単一の情報源。オンデバイス設定 UI
-// (device_ui)、Atom ステータス オーバーレイ (atom_status)、その他どの画面でも
-// ラベル文字列・選択可能モード数・タップ循環順を共有する。AsrLocal は ASR
-// ビルド オプション (CONFIG_STACKCHAN_ASR_ENABLED) が有効な時のみ循環に含まれる。
-const char*   operation_mode_label(OperationMode m);  // 長い日本語ラベル (設定 UI 用)
-const char*   operation_mode_short(OperationMode m);  // 短いラベル (ステータス表示用)
-std::uint8_t  operation_mode_count();                 // 選択可能なモード数 (3 or 4)
-OperationMode next_operation_mode(OperationMode m);   // タップ循環の次モード
+// Single source of truth for OperationMode labels and selection. The on-device
+// settings UI (device_ui), the Atom status overlay (atom_status), and every
+// other screen share the label strings, the selectable count, and the tap
+// order. AsrLocal is in the cycle only when CONFIG_STACKCHAN_ASR_ENABLED.
+const char*   operation_mode_label(OperationMode m);  // long label for the settings UI
+const char*   operation_mode_short(OperationMode m);  // short label for the status display
+std::uint8_t  operation_mode_count();                 // number of selectable modes (3 or 4)
+OperationMode next_operation_mode(OperationMode m);   // next mode in the tap cycle
 
 // Output audio routing on boards that can host an M5 Module Audio (M144)
 // alongside an internal codec (currently CoreS3 = AW88298 internal,
@@ -180,7 +180,7 @@ struct DeviceConfig {
     // Master servo enable. When false, the servo VM rail stays off at boot AND
     // the servo task is never spawned (i.e. the head stays completely silent
     // and limp). Distinct from SharedState::servo_enabled which is the runtime
-    // torque toggle (the on-device 操作 page). Defaults to true. Takes effect
+    // torque toggle (the on-device Control page). Defaults to true. Takes effect
     // after the Apply reboot.
     bool servo_enabled = true;
     // Bearer token for the /mcp/* (Claude Code Channel) HTTP API. Empty →
@@ -247,12 +247,13 @@ struct DeviceConfig {
     // to true, and the migration path in config_store::load preserves any
     // explicit override the user already saved before this field existed).
     OperationMode operation_mode = OperationMode::Conversation;
-    // ESP-NOW リモコン受信 (OperationMode::EspNowRemote) のプロビジョニング。
-    // 送受で一致必須の WiFi チャネル (1–13) と、受信フィルタ用の Receiver ID
-    // (1–254; 送信側 target-id が 0=broadcast か この値に一致する時だけ姿勢を採用)。
-    // Staged 設定なので反映は Apply(再起動)後。ESP-NOW モード中は httpd が
-    // 上がらないため、これらは別モードの設定画面 (BLE/Web/オンデバイス) で
-    // 事前設定してから ESP-NOW モードへ切り替える (公式のオンデバイス メニュー相当)。
+    // Provisioning for ESP-NOW remote receive (OperationMode::EspNowRemote).
+    // Wi-Fi channel (1-13) must match on both ends, and Receiver ID (1-254)
+    // filters packets: a pose is applied only when the sender's target-id is
+    // 0 (broadcast) or equal to this id. Staged, so it applies after Save
+    // (reboot). httpd does not run in ESP-NOW mode, so set these from another
+    // mode's settings screen (BLE, web, or on-device) before switching.
+    // That matches the official on-device menu.
     std::uint8_t espnow_channel = 1;
     std::uint8_t espnow_receiver_id = 1;
     // Audio output routing. Only meaningful when Module Audio is in play

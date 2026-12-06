@@ -102,12 +102,12 @@ async def test_synthesize_calls_audio_query_then_synthesis():
         transport=transport,
     )
 
-    pcm = await engine.synthesize("こんにちは")
+    pcm = await engine.synthesize("Hello")
 
     assert len(captured) == 2
     assert captured[0]["path"] == "/audio_query"
     assert captured[1]["path"] == "/synthesis"
-    assert captured[0]["params"]["text"] == "こんにちは"
+    assert captured[0]["params"]["text"] == "Hello"
     assert captured[0]["params"]["speaker"] == str(DEFAULT_VOICEVOX_SPEAKER)
     assert captured[1]["params"]["speaker"] == str(DEFAULT_VOICEVOX_SPEAKER)
     assert isinstance(pcm, bytes)
