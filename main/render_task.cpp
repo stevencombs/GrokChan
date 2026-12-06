@@ -37,15 +37,14 @@ using avatar::RichCanvas;
 // silent. Drawn in the top-left corner — on touch boards the same corner is
 // the tap zone (device_ui::handle_tap) that toggles the flag, so the badge
 // doubles as the "tap here to unmute" affordance.
-// Small battery glyph just left of the top-right settings corner, so a
-// tap on the corner still opens settings and a tap on the top-left still
-// mutes. The number uses the built-in font, not the large caption font.
-void draw_battery(RichCanvas& canvas, int pct) {
+// Battery glyph on the same row as the awake dot. `margin` is the gap
+// from the right screen edge to the nub, matching the dot's gap from the
+// left edge. The percent uses the built-in font, not the large caption font.
+void draw_battery(RichCanvas& canvas, int pct, int margin) {
     constexpr int body_w = 24;
     constexpr int body_h = 12;
     constexpr int nub_w = 3;
-    const int right = canvas.width() - 64 - 4;
-    const int x = right - body_w - nub_w;
+    const int x = canvas.width() - margin - body_w - nub_w;
     const int y = 8;
     const std::uint16_t outline = canvas.color565(235, 235, 235);
     const std::uint16_t empty = canvas.color565(16, 16, 16);
@@ -78,19 +77,14 @@ void draw_battery(RichCanvas& canvas, int pct) {
     }
 }
 
-// Awake mark: same row and height as the battery body, upper left.
-// Drawn into the frame after the face, inside one group, so the direct
-// canvas blits it once and the face VM does not repaint over it.
-void draw_awake_icon(RichCanvas& canvas, int x, int y) {
-    constexpr int body = 12;
-    const std::uint16_t outline = canvas.color565(235, 235, 235);
-    const std::uint16_t empty = canvas.color565(16, 16, 16);
-    const std::uint16_t dot = canvas.color565(80, 220, 120);
-    canvas.begin_group(x - 1, y - 1, body + 2, body + 2);
-    canvas.fillRoundRect(x, y, body, body, 2, empty);
-    canvas.drawRoundRect(x, y, body, body, 2, outline);
-    canvas.fillCircle(x + body / 2, y + body / 2, 3, dot);
-    canvas.end_group();
+// Solid red awake dot. Diameter matches the battery body so the centres
+// share the battery's row. Left edge sits `margin` px in from the screen.
+void draw_awake_dot(RichCanvas& canvas, int margin) {
+    constexpr int d = 12;
+    const int r = d / 2;
+    const int cx = margin + r;
+    const int cy = 8 + r;
+    canvas.fillCircle(cx, cy, r, canvas.color565(220, 32, 32));
 }
 
 void draw_mute_badge(RichCanvas& canvas, int x, int y) {
@@ -318,19 +312,20 @@ void render_task_entry(void* arg) {
             avatar.tick(now_ms, canvas);
         }
 
+        // Shared inset: the dot's left edge and the battery nub's right edge
+        // are the same distance from their screen edges. Round panels use
+        // the inscribed-square inset so both stay on the visible circle.
+        const int hud_margin = args.circular_display ? static_cast<int>(canvas_w * (1.0f - 0.70710678f) * 0.5f) + 4 : 8;
+
         // Battery level sits on the face. pct stays -1 until the boot sample.
         const int bat_pct = state->battery.pct.load(std::memory_order_relaxed);
         const bool gauge_shown = bat_pct >= 0;
         if (gauge_shown) {
-            draw_battery(canvas, bat_pct);
+            draw_battery(canvas, bat_pct, hud_margin);
         }
 
-        // Same vertical row as the battery (y = 8, 12 px tall). Shift right
-        // of the mute badge when that corner is already taken.
         if (awake_icon) {
-            const int inset = args.circular_display ? static_cast<int>(canvas_w * (1.0f - 0.70710678f) * 0.5f) + 4 : 8;
-            const int x = state->speaker.muted.load(std::memory_order_relaxed) ? inset + 40 : inset;
-            draw_awake_icon(canvas, x, 8);
+            draw_awake_dot(canvas, hud_margin);
         }
 
         // Mute badge, below the battery gauge when both are up. Round

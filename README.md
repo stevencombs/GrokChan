@@ -12,7 +12,7 @@ Groki Bot is an open-source desktop robot (M5Stack CoreS3 with a Stack-chan base
 ## Features
 
 - Native voice (macOS): talk directly with an agent in the Grok Bot app, using the app's existing login on your Mac, with no separate xAI voice API key.
-- Hands-free wake: say "Retro Bot", or tap the face. The robot answers with a short beep and a small icon at the upper left, in line with the battery mark, and does not introduce itself out loud. Hold the top of the head for 3 seconds for a short happy dance.
+- Hands-free wake: say "Retro Bot", or tap the face. The robot answers with a short beep and a red dot at the upper left, the same distance from the edge as the battery mark on the right, and does not introduce itself out loud. Hold the top of the head for 3 seconds for a short happy dance.
 - Dynamic face tracking: keep the robot facing you as you move, using your Mac camera for face detection and real-time dual-axis servo steering.
 - Expressive eye animations: an on-device expression engine shows 15 expressions with blinking.
 - One-click web flashing and OTA: deploy without setting up a local toolchain, flashing firmware directly from Chrome or Edge and updating over Wi-Fi via on-device OTA.
