@@ -5,14 +5,11 @@ SPDX-License-Identifier: BSL-1.0
 
 # stackchan remote flasher — browser side
 
-VPN 越しのリモート ブラウザで実機 (CoreS3) に **WebSerial + esptool-js** で
-flash を書き込むためのフロント エンド。host 上の relay server (別エージェント
-担当) とは WebSocket で繋ぎ、書き込みバイナリは server から push される。
+The front end that flashes a board (CoreS3) with **WebSerial and esptool-js** from a browser on the far side of a VPN. It connects to the relay server on the host (owned by another agent) over a WebSocket. The binaries to write are pushed from that server.
 
-このディレクトリ (`tools/remote-flasher/web/`) はブラウザ側だけを扱う。
-サーバ実装は `tools/remote-flasher/` 配下の別ディレクトリに置かれる予定。
+This directory (`tools/remote-flasher/web/`) is only the browser side. The server implementation is expected to live in another directory under `tools/remote-flasher/`.
 
-## ビルド
+## Build
 
 ```sh
 cd tools/remote-flasher/web
@@ -20,85 +17,67 @@ bun install
 bun run build
 ```
 
-`bun run build` は `src/esptool-entry.js` を `esptool-bundle.js` (IIFE, minify
-済み) にまとめ、`window.EsptoolJS = { ESPLoader, Transport }` を公開する。
-ビルド成果物はリポジトリにコミットしない (`.gitignore` の対象だが、配布する
-場合は手動で同梱する)。
+`bun run build` bundles `src/esptool-entry.js` into `esptool-bundle.js` (an IIFE, minified) and publishes `window.EsptoolJS = { ESPLoader, Transport }`. The build output is not committed (it is gitignored; if you ship it, add it by hand).
 
-依存:
+Dependencies:
 
-- `esptool-js` (Espressif 公式 — https://github.com/espressif/esptool-js)
-- ランタイムでは外部 CDN を一切叩かない。完全オフライン動作。
+- `esptool-js` (Espressif's own package: https://github.com/espressif/esptool-js)
+- At runtime it does not touch any external CDN. It works fully offline.
 
-## 起動
+## Running it
 
-`index.html` と `esptool-bundle.js` を同一オリジンで配信する。relay server が
-HTTP も担当する想定 (例えば `http://localhost:8080/` で `index.html`、
-`ws://localhost:8080/ws` で WebSocket)。
+Serve `index.html` and `esptool-bundle.js` from the same origin. The relay server is expected to serve HTTP as well (for example `index.html` at `http://localhost:8080/` and the WebSocket at `ws://localhost:8080/ws`).
 
-ローカル確認だけしたい場合:
+To check it locally:
 
 ```sh
 cd tools/remote-flasher/web
 python3 -m http.server 8080
-# http://localhost:8080/ をブラウザで開く
+# open http://localhost:8080/ in a browser
 ```
 
-## 必須環境
+## Requirements
 
-- **ブラウザ**: WebSerial API 対応のもの (Chrome / Edge / Opera など Chromium
-  系の最新版)。Firefox / Safari は非対応で、起動時にエラー バナーを出す。
-- **HTTPS or localhost**: WebSerial は secure context でしか使えない。
-  - 本番運用 (VPN 越しのリモート) では HTTPS で配信する。自己署名でも可。
-  - 開発時は `http://localhost:*` / `http://127.0.0.1:*` は例外で動く。
-- **OS 側のシリアル権限**: Linux は `dialout` グループに参加 (もしくは
-  `chrome://device-log` で権限を確認)。Windows は標準で OK。macOS も標準で OK。
+- **Browser**: one with the WebSerial API (a current Chromium browser such as Chrome, Edge, or Opera). Firefox and Safari are not supported, and the page shows an error banner on startup.
+- **HTTPS or localhost**: WebSerial only works in a secure context.
+  - For real use (a remote browser over a VPN), serve HTTPS. A self-signed certificate is fine.
+  - During development, `http://localhost:*` and `http://127.0.0.1:*` are allowed.
+- **Serial permission in the OS**: on Linux, join the `dialout` group (or check permission in `chrome://device-log`). Windows and macOS work with the defaults.
 
-## 使い方
+## Usage
 
-1. ブラウザでページを開く。WebSerial 未対応ブラウザは赤バナーが出て機能停止。
-2. **[シリアル ポート選択]** を押し、USB-CDC デバイス (CoreS3) を選ぶ。
-   - 自動で `ESPLoader.main()` を実行してチップ種別を判別し、設定の "ESP
-     チップ" を書き換える。
-   - 同期に失敗した場合は基板の BOOT を押しながら EN/RST を押し、もう一度
-     ポートを選び直す (ガイダンスをログに出す)。
-3. **[接続]** で WebSocket を開く。`hello` を送って relay server に名乗る。
-4. server から `flash_request` JSON + section ごとのバイナリ frame が来ると、
-   全部揃った時点で `ESPLoader.writeFlash()` を一括で実行し、進捗を
-   `progress` メッセージで返す。終了で `done` を返す。
-5. **[リセット]** はいつでも押せる。DTR/RTS を叩いて再起動する。
-6. **[切断]** で WS を閉じる。明示切断時は自動再接続しない (それ以外は 5 秒で
-   再接続)。
+1. Open the page. A browser without WebSerial shows a red banner and stops.
+2. Press **Choose serial port** and pick the USB-CDC device (the CoreS3).
+   - The page runs `ESPLoader.main()` and writes the detected chip into the "ESP chip" setting.
+   - If sync fails, hold BOOT, press EN/RST, and pick the port again (the log says so).
+3. Press **Connect** to open the WebSocket. The page sends `hello` and introduces itself to the relay server.
+4. When a `flash_request` JSON message arrives, followed by one binary frame per section, the page calls `ESPLoader.writeFlash()` once everything is in hand and reports progress with `progress` messages. It sends `done` when the write finishes.
+5. **Reset** can be pressed at any time. It toggles DTR/RTS and reboots.
+6. **Disconnect** closes the WebSocket. An explicit disconnect does not reconnect. Any other drop reconnects after 5 seconds.
 
-## プロトコル
+## Protocol
 
-`tools/remote-flasher/PROTOCOL.md` が **正本**。本実装はそれに従う:
+`tools/remote-flasher/PROTOCOL.md` is the **spec**. This UI follows it:
 
-- `progress.section` は **セクション名 (`flash_request.sections[i].name`)**
-  であり、index ではない。
-- `hello` には `chip` を含めない (relay server が決める)。
-- `superseded` を受けたら自動再接続せず、静かに WS を閉じる。
-- WebSerial で port を掴んでいない状態で `flash_request` を受けたら、
-  即 `done {success:false, error:"no serial port"}` を返す。
+- `progress.section` is the **section name (`flash_request.sections[i].name`)**, not an index.
+- `hello` does not include `chip` (the relay server decides that).
+- On `superseded`, do not reconnect. Close the WebSocket quietly.
+- If a `flash_request` arrives before WebSerial has a port, reply at once with `done {success:false, error:"no serial port"}`.
 
-サーバの WS デフォルトは `ws://<host>:8765/ws`。`index.html` の "サーバー
-WebSocket URL" フィールドは現在のページ オリジン (`/ws` パス) を初期値に
-してあるので、relay server を別ポートで動かす場合は手動で書き換える。
+The server's default WebSocket is `ws://<host>:8765/ws`. The "server WebSocket URL" field in `index.html` starts as the current page origin plus `/ws`, so if the relay server is on another port, edit the field.
 
-## トラブルシューティング
+## Troubleshooting
 
-| 症状 | 対処 |
+| What you see | What to do |
 |---|---|
-| 起動時に赤バナー "WebSerial API 非対応" | Chrome / Edge を使う |
-| `requestPort` で「キャンセル」のエラー | ダイアログでデバイスを選ぶ必要あり (user gesture 必須) |
-| `ESPLoader.main()` が失敗する | BOOT 押下しながら EN/RST → 再度 [シリアル ポート選択] |
-| WS が即切断される | server の URL / TLS / 認証を確認。`ws-url` を編集して再 [接続] |
-| flash 後に monitor で文字化け | ボーレートが書込み用 (460800) のまま。`[リセット]` を押すと既定で 115200 に戻る |
+| A red banner on startup, "WebSerial API is not supported" | Use Chrome or Edge |
+| `requestPort` fails with a cancel error | A device has to be chosen in the dialog (a user gesture is required) |
+| `ESPLoader.main()` fails | Hold BOOT, press EN/RST, then choose the serial port again |
+| The WebSocket closes immediately | Check the server URL, TLS, and auth. Edit `ws-url` and press Connect again |
+| The monitor shows garbage after a flash | The baud is still the write speed (460800). Press Reset; the default returns to 115200 |
 
-## 既知の制限
+## Known limits
 
-- ESP32-S3 以外への対応は relay server からの `chip` 指定に依存する。
-  ブラウザ側は esptool-js の自動判別を信用する。
-- 1 セッション内で書き込みが直列に走る前提 (`busy` 応答で多重要求を弾く)。
-- `flash_request` のバイナリ frame 受信タイムアウトは未実装。relay server 側
-  でタイムアウトと再送を扱う。
+- Support for chips other than ESP32-S3 depends on the `chip` value from the relay server. The browser trusts esptool-js auto-detection.
+- Writes in one session are assumed to run one at a time (a `busy` response rejects a second request).
+- There is no timeout while receiving the binary frames of a `flash_request`. The relay server owns timeout and retry.

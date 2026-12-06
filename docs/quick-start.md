@@ -1,4 +1,4 @@
-[English](quick-start.md) | [中文](quick-start.zh-CN.md) | [日本語](quick-start.ja.md)
+[English](quick-start.md) | [Chinese](quick-start.zh-CN.md) | [Japanese](quick-start.ja.md)
 
 # Quick start: talk through Grok Bot (macOS)
 

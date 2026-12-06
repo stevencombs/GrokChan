@@ -1,4 +1,4 @@
-[English](repository.md) | [中文](repository.zh-CN.md) | [日本語](repository.ja.md)
+[English](repository.md) | [Chinese](repository.zh-CN.md) | [Japanese](repository.ja.md)
 
 # Groki Bot
 

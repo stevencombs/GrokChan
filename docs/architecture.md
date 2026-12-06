@@ -1,4 +1,4 @@
-English · [中文](architecture.zh-CN.md)
+English · [Chinese](architecture.zh-CN.md)
 
 # Groki Bot architecture and communication
 
@@ -65,7 +65,7 @@ The same picture as text:
 | Hardware | CoreS3 + Stack-chan base (or another supported board), USB-C cable | Plus a computer on the same Wi-Fi (macOS tested; Linux for voice) | Same computer |
 | Software | Desktop Chrome or Edge for the web flasher and BLE settings page | [uv](https://docs.astral.sh/uv/), Git, libopus; optional wake word model (about 33 MB) | Grok Bot app, signed in; `gbot` CLI from [grok-bot-cli](https://github.com/ScriptedAlchemy/grok-bot-cli) (`npm install --global grok-bot-cli`; needs a recent Node.js) |
 | Keys | OpenAI or Gemini API key, stored in the robot's NVS | Gemini API key in `gateway/.env`; optional shared `STACKCHAN_TOKEN` | None extra: `gbot` uses the app session; nothing Grok-related is stored by the gateway |
-| Turn it on | Settings page, tab "对话" (Conversation): provider and key | Provider "XiaoZhi 服务器", URL `ws://<LAN IP>:8765` | `STACKCHAN_TOOL_BOT=<agent name>` in `gateway/.env`, run `uv run stackchan-gbot-proxy` |
+| Turn it on | Settings page, Conversation tab: provider and key | Provider "XiaoZhi server", URL `ws://<LAN IP>:8765` | `STACKCHAN_TOOL_BOT=<agent name>` in `gateway/.env`, run `uv run stackchan-gbot-proxy` |
 | Setup steps | [README, path 1](voice-backends.md#path-1-firmware-only) | [gateway/README.md](../gateway/README.md) | [gateway README, Grok Bot hand-off](../gateway/README.md#optional-grok-bot-hand-off) |
 
 ## 1. Firmware on its own
@@ -76,7 +76,7 @@ The firmware also has its own token-protected HTTP API (`/mcp/state`, `/mcp/expr
 
 ## 2. Robot and gateway
 
-**Connection.** In the settings page the provider is set to "XiaoZhi 服务器" and the URL to `ws://<computer LAN IP>:8765`. The robot opens a WebSocket with these headers:
+**Connection.** In the settings page the provider is set to "XiaoZhi server" and the URL to `ws://<computer LAN IP>:8765`. The robot opens a WebSocket with these headers:
 
 | Header | Value |
 |---|---|

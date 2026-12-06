@@ -1,4 +1,4 @@
-[English](troubleshooting.md) | [中文](troubleshooting.zh-CN.md) | [日本語](troubleshooting.ja.md)
+[English](troubleshooting.md) | [Chinese](troubleshooting.zh-CN.md) | [Japanese](troubleshooting.ja.md)
 
 # Download mode
 

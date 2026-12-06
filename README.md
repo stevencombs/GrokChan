@@ -1,4 +1,4 @@
-English | [中文](README.zh-CN.md) | [日本語](README.ja.md)
+English | [Chinese](README.zh-CN.md) | [Japanese](README.ja.md)
 
 ![Groki Bot pixel-art banner: a desktop robot shaped like a retro CRT computer, with a round white face on the screen](docs/images/banner.png)
 <!-- demo-video

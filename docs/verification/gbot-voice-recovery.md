@@ -1,51 +1,51 @@
-# Grok 语音连接检查与自动恢复
+# Grok voice connection checks and automatic recovery
 
-验证日期：2026-10-25。
+Checked on 2026-10-25.
 
-## 需求和范围
+## Scope
 
-用户要求检查真正的语音连接，并在失败后自动重连，避免反复手动恢复。此次检查覆盖语音启动失败、连接关闭、连接不回应和回复停滞。macOS 注销或重新登录不在本次验收范围。
+The request was to check the real voice connection and reconnect automatically after a failure, so recovery does not depend on doing it by hand. This check covers a failed voice start, a closed connection, a connection that stops answering, and a stalled reply. Signing out of macOS or signing back in is outside this acceptance pass.
 
-网关每 30 秒在现有语音 WebSocket 上发送空的 `session.update`，等待新的 `session.updated`。不会创建测试对话或播放声音。该应答由 [xAI 语音协议](https://docs.x.ai/developers/rest-api-reference/inference/voice) 定义；本次也实际验证了空更新被当前服务接受。
+Every 30 seconds the gateway sends an empty `session.update` on the existing voice WebSocket and waits for a new `session.updated`. It does not open a test conversation or play a sound. That reply is defined by the [xAI voice protocol](https://docs.x.ai/developers/rest-api-reference/inference/voice). This pass also confirmed that the current service accepts an empty update.
 
-失败后自动清理旧音频，再重新获取临时凭据并连接。重试逐步延长，最长 30 秒。原提问和桌面任务不会重发。连接关闭时立即进入恢复；连接仍打开但不应答时，由定期检查触发恢复。正在执行的工具不按普通回复停滞处理。
+After a failure the gateway drops leftover audio, then fetches fresh temporary credentials and connects again. Retries back off, up to 30 seconds. The original question and desktop tasks are not sent again. A closed connection starts recovery immediately. A connection that is still open but not answering is recovered by the periodic check. A tool call that is still running is not treated as an ordinary stalled reply.
 
-`/debug/voice-health` 在语音已连接时返回 HTTP 200；连接中、恢复中或不可用时返回 HTTP 503。登录错误只保留固定分类，不输出凭据或服务端原文。`action_required` 表示账户需要处理，自动重试不能替用户重新登录或适配已改变的内部接口。
+`/debug/voice-health` returns HTTP 200 when voice is connected, and HTTP 503 while connecting, recovering, or unavailable. Login errors keep a fixed category only. They do not print credentials or the server's raw text. `action_required` means the account needs attention. Automatic retry cannot sign the user in again or adapt to an internal interface that has changed.
 
-## 回归验证
+## Regression checks
 
-新增 `gateway/tests/test_gbot_voice_recovery.py`。测试通过实际 HTTP、WebSocket、语音代理和 Opus 编码链路执行；上游服务由本机测试服务器替代。
+`gateway/tests/test_gbot_voice_recovery.py` was added. The tests run through real HTTP, WebSocket, the voice proxy, and Opus encoding. A local test server stands in for the upstream service.
 
-- 首次凭据请求失败后，上游恢复即可自行连通，不必让机器人重新连接。
-- HTTP 服务和 WebSocket 仍打开，但服务端不确认会话时，状态为不可用。
-- 服务端停止回应检查时，旧连接被替换，新连接可以再次输出语音。
-- 连接关闭后自动恢复；显式停止后不再重试。
-- 恢复前发出播音停止消息，释放设备的说话状态。
-- 登录失效时标明需要处理账户，不暴露服务端私密字段；账户恢复后状态清除。
-- 回复停滞时恢复连接，不重发原请求；等待旧播报的调用及时返回失败。
+- After the first credential request fails, the proxy connects on its own once the upstream recovers. The robot does not have to reconnect.
+- If HTTP and the WebSocket stay open but the server never confirms the session, the state is unavailable.
+- When the server stops answering checks, the old connection is replaced and the new one can emit speech again.
+- A closed connection recovers automatically. An explicit stop does not retry.
+- Before recovery, a stop-playback message is sent so the device leaves the speaking state.
+- A dead login is marked as an account that needs attention, without exposing private server fields. The flag clears after the account recovers.
+- A stalled reply reconnects without resending the original request. A call that was waiting on the old playback returns failure promptly.
 
-上述测试中的初始失败、回复停滞、播音停止及旧调用结束均先在缺少对应修复时失败，再在修复后通过。
+In those tests, the initial failure, the stalled reply, the stop-playback message, and the end of the old call each failed before the matching fix and passed after it.
 
-相关语音、网关状态、HTTP 接口和文档检查共 193 项通过。实际安装环境保留了已有的会话恢复代码，并额外通过 89 项相关兼容性检查。Python 静态错误检查与差异空白检查通过。
+Related voice, gateway-status, HTTP, and documentation checks: 193 passed. The installed environment kept its existing session-recovery code and also passed 89 related compatibility checks. Python static checks and a whitespace diff check passed.
 
-## 真实上游验证
+## Real upstream check
 
-使用 `gateway/scripts/probe_gbot_voice_recovery.py` 建立独立测试连接，连接真实 Grok 上游。测试服务器只模拟本机登录桥暂不可用，不模拟成功的语音返回。
+`gateway/scripts/probe_gbot_voice_recovery.py` opens its own test connection to the real Grok upstream. The test server only pretends the local login bridge is briefly unavailable. It does not fake a successful voice reply.
 
-1. 首次请求失败后开启转发，代理自动连接成功，生成并收到 32 个音频帧。
-2. 主动关闭这条测试语音连接后，代理自动重连，再次生成并收到 43 个音频帧。
-3. 测试观察到 2 次恢复尝试，最终语音状态为 connected，静默检查成功，未读取麦克风，也未中断机器人通话。
+1. After the first request failed, forwarding was turned on. The proxy connected on its own and produced and received 32 audio frames.
+2. After that test voice connection was closed on purpose, the proxy reconnected on its own and produced and received 43 audio frames.
+3. The test saw 2 recovery attempts. The final voice state was connected, the silent check succeeded, the microphone was not read, and the robot's call was not interrupted.
 
-以上帧数只是确认音频实际产生，不是性能指标。音频解码后保存在本机验证目录；没有上传账户信息或录音。
+Those frame counts only confirm that audio was actually produced. They are not a performance figure. Decoded audio stayed in a local verification directory. No account data or recording was uploaded.
 
-## 本机安装验证
+## Check on the installed machine
 
-改动已接入实际 Python 网关，保留安装环境原有的其他改动并保存备份。网关重启后机器人重新连接，真实健康接口返回 HTTP 200，定期检查成功次数增长。通过设备语音接口生成提示并向机器人发送了音频帧。
+The change was wired into the real Python gateway. Other local changes were kept, and a backup was saved. After the gateway restarted, the robot reconnected, the real health endpoint returned HTTP 200, and the periodic-check success count increased. A prompt was generated through the device voice API and audio frames were sent to the robot.
 
-这次程序检查确认了设备连接和音频发送，未要求用户再次确认听感。语音内部接口未来若不再兼容，仍需要修改适配代码；本次不宣称自动修复任意上游变更。
+This program check confirmed the device connection and the audio send. It did not ask anyone to confirm how it sounded. If the voice internal interface stops being compatible later, the adapter still has to change. This pass does not claim to repair an arbitrary upstream change by itself.
 
-## 审查
+## Review
 
-Standards：同一会话检查，未发现阻止交付的问题。恢复逻辑集中在 Grok 语音代理，Gemini 的共享改动只负责取消旧播报等待。新脚本保留 MIT 标识，未添加依赖。
+Standards: reviewed in the same session. Nothing blocked delivery. Recovery logic stays in the Grok voice proxy. The shared Gemini change only cancels a wait on old playback. The new script keeps the MIT header and adds no dependency.
 
-Spec：同一会话检查，自动检查和恢复路径均已执行，并覆盖失败后重新输出音频。已说明登录、内部接口变化和物理听感的边界。按上述范围通过。
+Spec: reviewed in the same session. The automatic check and the recovery path both ran, including audio coming out again after a failure. The limits around login, internal-interface changes, and how it sounds in the room are stated above. Accepted for that scope.

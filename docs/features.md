@@ -1,4 +1,4 @@
-[English](features.md) | [中文](features.zh-CN.md) | [日本語](features.ja.md)
+[English](features.md) | [Chinese](features.zh-CN.md) | [Japanese](features.ja.md)
 
 # Features
 

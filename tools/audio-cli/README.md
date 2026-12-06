@@ -1,50 +1,42 @@
 # audio-cli
 
-BLE 経由音声ストリーミングの **ブラウザ非依存版** CLI。`tools/settings.html`
-の「音声ファイル再生 (BLE ストリーミング)」と同じワイヤプロトコル(X25519 +
-AES-256-GCM、AudioControl/AudioData chr、ADTS AAC ストリーミング)を Rust で
-再実装。
+A **browser-free** CLI for the same BLE audio stream as the "play an audio file (BLE streaming)" control in `tools/settings.html`. The wire protocol (X25519 + AES-256-GCM, AudioControl/AudioData characteristics, ADTS AAC streaming) is reimplemented in Rust.
 
-## 用途
+## Why it exists
 
-`tools/settings.html` から音声を送ると 40 秒前後で BLE が切断される問題
-(`reason=531`、Chrome 側が `HCI 0x13 Remote User Terminated Connection` を
-送ってくる)が、Chrome / OS BLE スタック起因なのかデバイス側起因なのかを
-切り分けるためのもの。
+Sending audio from `tools/settings.html` drops the BLE link after about 40 seconds (`reason=531`; Chrome reports `HCI 0x13 Remote User Terminated Connection`). This tool separates a Chrome / OS BLE-stack cause from a device-side cause.
 
-CLI で同じファイルを送って:
+Send the same file with the CLI:
 
-- **完走するなら** → Chrome の write キュー挙動が原因。設定ツール側で
-  さらに pacing を絞る等の対応が要る
-- **やはり ~40 秒で切れるなら** → デバイス側 BLE スタック (NimBLE) ないし
-  両端 LL レイヤ起因。NimBLE のチューニングが必要
+- **If it finishes**, the Chrome write-queue behaviour is the cause. The settings tool needs tighter pacing or a similar change.
+- **If it still drops at about 40 seconds**, the cause is the device BLE stack (NimBLE) or the link layer on both ends. NimBLE needs tuning.
 
-## ビルド
+## Build
 
 ```sh
 cd tools/audio-cli
 cargo build --release
 ```
 
-Linux の場合、Bluetooth ヘッダ + DBus が必要(`libbluetooth-dev libdbus-1-dev`)。
-macOS は CoreBluetooth、Windows は WinRT を btleplug がそのまま使う。
+On Linux you need Bluetooth headers and DBus (`libbluetooth-dev libdbus-1-dev`).
+macOS uses CoreBluetooth and Windows uses WinRT, both through btleplug.
 
-## 入力フォーマット
+## Input format
 
-ADTS フレーム形式の AAC ファイルを期待します。ffmpeg で任意ソースから変換:
+The file must be AAC in ADTS frames. Convert any source with ffmpeg:
 
 ```sh
 ffmpeg -i input.mp3 -c:a aac -b:a 96k -ar 48000 -ac 1 -f adts out.aac
 ```
 
-`-f adts` を指定しないと MP4 コンテナになって ADTS sync が無く再生できません。
+Without `-f adts` the output is an MP4 container, there is no ADTS sync word, and playback fails.
 
-## 使い方
+## Usage
 
 ```sh
 ./target/release/audio-cli --device Stackchan-E2604E --file out.aac
 
-# 詳細指定
+# more specific
 ./target/release/audio-cli \
     --device Stackchan- \
     --file out.aac \
@@ -53,19 +45,19 @@ ffmpeg -i input.mp3 -c:a aac -b:a 96k -ar 48000 -ac 1 -f adts out.aac
     --flush-every 16
 ```
 
-## オプション
+## Options
 
-| フラグ | 既定 | 説明 |
+| Flag | Default | Meaning |
 |---|---|---|
-| `--device <prefix>` | `Stackchan-` | BLE local name の prefix。最初にマッチしたものに繋ぐ |
-| `--file <path>` | (必須) | ADTS AAC ファイル |
-| `--chunk-size <N>` | 250 | 1 BLE write あたりの平文サイズ。暗号化で +28B、上限 512B |
-| `--rate-kbps <K>` | 6.0 | 目標スループット。BLE 実効よりちょい遅めに |
-| `--flush-every <N>` | 16 | N 回に 1 回 with-response。1 なら毎回 with-response (遅いが安定) |
-| `--sample-rate <Hz>` | 48000 | begin に書く sample_rate(実際は ADTS から自動検出) |
-| `--handshake-only` | false | 接続 + 鍵交換だけして抜ける(リンク確認用) |
+| `--device <prefix>` | `Stackchan-` | BLE local-name prefix. Connects to the first match |
+| `--file <path>` | (required) | ADTS AAC file |
+| `--chunk-size <N>` | 250 | Plaintext bytes per BLE write. Encryption adds 28 bytes; the cap is 512 |
+| `--rate-kbps <K>` | 6.0 | Target throughput, a little under real BLE throughput |
+| `--flush-every <N>` | 16 | One write-with-response every N writes. `1` means every write waits for a response (slower, steadier) |
+| `--sample-rate <Hz>` | 48000 | `sample_rate` written in `begin` (in practice detected from the ADTS header) |
+| `--handshake-only` | false | Connect, exchange keys, and exit (link check) |
 
-## トラブルシュート
+## Troubleshooting
 
-- Linux: 動かないときは `sudo setcap 'cap_net_raw,cap_net_admin+eip' target/release/audio-cli` でケーパビリティ付与
-- スキャンに 20 秒以上かかる場合 → デバイスが advertise してないか、すでに別の中央に繋がってる
+- Linux: if it will not run, grant capabilities with `sudo setcap 'cap_net_raw,cap_net_admin+eip' target/release/audio-cli`
+- If scanning takes more than 20 seconds, the device is not advertising, or it is already connected to another central

@@ -5,28 +5,25 @@ SPDX-License-Identifier: BSL-1.0
 
 # Known issues
 
-stackchan-idf の調査中 / 未解決 / 既知バグの一覧。各エントリは
-**症状 → 再現条件 → 推定原因 → 暫定対応 → 根本対策候補** の順。
+Issues found while working on stackchan-idf: still under investigation, unresolved, or known bugs. Each entry is **symptom, how to reproduce, likely cause, current workaround, possible root fix**.
 
 ---
 
-## 1. lgfx i2c mutex race による定期再起動 (long-run reboot)
+## 1. Periodic reboot from an lgfx I2C mutex race (long-run reboot)
 
-**症状**: 数十分連続動作させていると `xTaskPriorityDisinherit` の assert で
-リブート ループに陥る。
+**Symptom**: after tens of minutes of continuous running, an assert in `xTaskPriorityDisinherit` starts a reboot loop.
 
-**発生履歴**:
-- 2026-06: M5 base CoreS3 で AXP2101 / LED 調査中に頻発。
-  led_task (30Hz @ Core 1) + conversation_task (Gemini Live @ Core 0) を
-  同時運用しているとき。
+**History**:
+- 2026-06: frequent while investigating AXP2101 / LEDs on an M5-base CoreS3.
+  Happened with led_task (30 Hz on core 1) and conversation_task (Gemini Live on core 0) running together.
 
-**再現条件**:
-1. M5 base CoreS3 (M5 Stack-chan base、PY32 LED strip 有り) で起動
-2. Gemini Live / OpenAI Realtime backend で会話を始める (= 連続 I2S 駆動)
-3. led_task を活発化させる (mode=Solid / Breath / Rainbow 等)
-4. **10〜40 分**程度連続動作 → 突然 panic
+**How to reproduce**:
+1. Boot an M5-base CoreS3 (M5 Stack-chan base, with the PY32 LED strip).
+2. Start a conversation on the Gemini Live or OpenAI Realtime backend (continuous I2S).
+3. Keep led_task busy (mode Solid, Breath, Rainbow, and so on).
+4. Run continuously for about **10 to 40 minutes**, then it panics.
 
-**スタック トレース** (一例、`gemini-live: audio send seq=51701` 時点):
+**Stack trace** (one example, at `gemini-live: audio send seq=51701`):
 ```
 assert failed: xTaskPriorityDisinherit tasks.c:5147
               (pxTCB == pxCurrentTCBs[ xPortGetCoreID() ])
@@ -57,127 +54,89 @@ Backtrace:
                                main/led_task.cpp:117
 ```
 
-**推定原因**: lgfx の `i2c_context_t` が `xSemaphoreTake` + `xSemaphoreGive` で
-mutex を回しているが、ESP-IDF の priority-inheritance assert は **mutex を
-取ったタスクと放したタスクが同一**で **しかも現在実行 中のタスク**であることを
-要求する。我々の構成では:
-- led_task: Core 1、priority 2、`m5::In_I2C` を 30Hz で叩く (毎フレーム 3 トランザクション = `read REG_LED_CFG` + `write count` + `write refresh-bit`)
-- conversation_task: Core 0、`m5::In_I2C` 直接は触らないが、近傍で I2S 駆動 + WebSocket 受信 (CPU 高負荷 + 割込)
-- 加えて render_task / servo_task / battery monitor 等が間欠的に `In_I2C` を触る
+**Likely cause**: lgfx's `i2c_context_t` takes and gives a mutex with `xSemaphoreTake` and `xSemaphoreGive`, but the ESP-IDF priority-inheritance assert requires that **the task that took the mutex and the task that gave it are the same task, and that task is the one currently running**. In this firmware:
+- led_task: core 1, priority 2, hits `m5::In_I2C` at 30 Hz (3 transactions per frame: `read REG_LED_CFG`, `write count`, `write refresh-bit`)
+- conversation_task: core 0, does not touch `m5::In_I2C` directly, but drives I2S and receives WebSocket traffic nearby (high CPU and interrupts)
+- render_task, servo_task, the battery monitor, and others also touch `In_I2C` from time to time
 
-長時間運用中 にスケジューリングのコーナー ケースで mutex 取得/解放 ペアが
-タスク跨ぎになり、assert で落ちる。lgfx upstream の I2C 同期実装の限界と考える。
+During a long run, a scheduling corner case splits a take/give pair across tasks and the assert fires. This looks like a limit of lgfx upstream's I2C locking.
 
-**暫定対応** (実装済): (D) 案 — `Py32Expander::refresh_leds()` の RMW 排除
-- `Py32Expander` に `last_count_` メンバを持ち、`set_led_count()` で最後に書いた
-  count をキャッシュ。`refresh_leds()` は `last_count_ | bit6` の単一 write に
-  なり、1 フレーム あたり I2C 3 transaction → **2 transaction** に削減
-  (RAM burst + CFG write の 2 本)
-- 実装: [components/board/io_expander_py32.cpp](../components/board/io_expander_py32.cpp)
-  の `refresh_leds()` および
-  [components/board/include/board/io_expander_py32.hpp](../components/board/include/board/io_expander_py32.hpp)
-  の `last_count_` メンバ
+**Workaround** (already in the tree): option (D) — drop the read-modify-write in `Py32Expander::refresh_leds()`
+- `Py32Expander` keeps `last_count_`, and `set_led_count()` caches the last count written.
+  `refresh_leds()` becomes a single write of `last_count_ | bit6`, so each frame goes from 3 I2C transactions to **2** (RAM burst plus the CFG write).
+- Implementation: `refresh_leds()` in [components/board/io_expander_py32.cpp](../components/board/io_expander_py32.cpp) and the `last_count_` member in [components/board/include/board/io_expander_py32.hpp](../components/board/include/board/io_expander_py32.hpp).
 
-**観測結果** (2026-06-06):
-- gemini-live セッション継続 (= Core 0 で I2S + WebSocket フル負荷) +
-  led_task 30Hz @ Core 1 を **1 時間** 連続稼働 → panic / assert / リブート ゼロ
-- 過去は同条件で 10〜40 分で `xTaskPriorityDisinherit` を引いていた
-- 1h クリアは強い好転シグナルだが race は確率的なので、長時間 (数時間 / 一晩)
-  または多回試行で確証を取りたい
+**What was observed** (2026-06-06):
+- A continuous gemini-live session (I2S and WebSocket fully loaded on core 0) plus led_task at 30 Hz on core 1 ran for **1 hour** with no panic, assert, or reboot.
+- The same conditions used to hit `xTaskPriorityDisinherit` in 10 to 40 minutes.
+- Clearing one hour is a strong improvement, but the race is probabilistic, so a longer run (several hours, or overnight) or repeated trials would be needed to be sure.
 
-**残り根本対策候補** (今後、(D) で再発する場合):
-- **(C)** led_task の `kPeriodTicks` を `pdMS_TO_TICKS(33)` (30Hz)
-   → `pdMS_TO_TICKS(100)` (10Hz) に落とす。breathing / rainbow には十分
-- **(B)** `m5::In_I2C` を直接触らず、専用 I2C ワーカ タスクに集約してキュー
-   経由で叩く ↔ 大幅 refactor
-- **(A)** M5GFX upstream の `i2c_context_t` 実装にバグ報告。優先継承 mutex を
-   FreeRTOS-Kernel native と整合させる修正を提案 ↔ 上流に手を入れる作業量大
+**Remaining root-fix candidates** (if it comes back under (D)):
+- **(C)** Drop led_task `kPeriodTicks` from `pdMS_TO_TICKS(33)` (30 Hz) to `pdMS_TO_TICKS(100)` (10 Hz). Enough for breathing and rainbow.
+- **(B)** Stop touching `m5::In_I2C` directly. Funnel it through a dedicated I2C worker task and a queue. That is a large refactor.
+- **(A)** File a bug on M5GFX's `i2c_context_t` and propose a fix that matches FreeRTOS-Kernel native priority-inheritance mutexes. That means changing upstream, which is a lot of work.
 
 ---
 
-## 2. M5 base 接続時に AXP2101 内部状態 が破損 (LCD バックライト消灯)
+## 2. AXP2101 internal state corrupts when the M5 base is attached (LCD backlight goes out)
 
-**症状**: M5 base 取り付け CoreS3 で LED 制御コードを有効にしていると、起動
-からしばらく して LCD バックライトが消灯する。電源完全断 (USB + バッテリ
-同時抜き) で復旧、ソフト リセットでは復旧しない。
+**Symptom**: on a CoreS3 with the M5 base, with LED control code enabled, the LCD backlight goes out some time after boot. Recovery needs a full power cut (unplug USB and the battery together). A soft reset does not bring it back.
 
-**発生履歴**:
-- 2026-05: 初出。当時は AXP2101 への直接書込が無いコード だったが、I2C scan
-  コードが入っていた → scan 除去で一度収まる
-- 2026-06: PY32 LED 制御コード復活で再発、間欠的
+**History**:
+- 2026-05: first seen. The code did not write the AXP2101 directly, but it did include an I2C scan. Removing the scan made it stop, once.
+- 2026-06: came back, intermittently, when PY32 LED control was restored.
 
-**再現条件**: 完全には特定できていない。LED 制御コード (Py32Expander 経由の
-PY32 0x6F へのアクセス) が走ると 数十分〜数時間で発生する模様。
+**How to reproduce**: not fully pinned down. It seems to happen over tens of minutes to a few hours once LED control code is running (access to the PY32 at `0x6F` through `Py32Expander`).
 
-**ダンプ証跡** (M5 base、`docs/py32_ioexpander.md` 仕様 と比較):
-- AXP2101 reg `0x03` (OTP/FW version、HW 焼込み固定値) が `0x4A` のはずが
-  **`0x0C`** で返る (sanity beacon MISMATCH)
-- AXP2101 reg `0x20`〜`0xA3` が **全 0** (健全 Takao base では値が見える)
-- AXP2101 reg `0x90` (LDO enable) = `0x00` → DLDO1 (= CoreS3 LCD バック
-  ライト) disabled → 画面表示は生きてるがバックライトだけ消える
-- AW9523 / PY32 は正常応答 (read は安定、ID / 既知定数 一致)
-→ AXP2101 だけが「I2C ACK は返すが内部レジスタ群が壊滅状態」
+**Dump evidence** (M5 base, compared with the spec in `docs/py32_ioexpander.md`):
+- AXP2101 register `0x03` (OTP/FW version, a fixed burned-in value) should be `0x4A` but returns **`0x0C`** (sanity beacon MISMATCH).
+- AXP2101 registers `0x20` through `0xA3` are **all 0** (a healthy Takao base shows values).
+- AXP2101 register `0x90` (LDO enable) is `0x00`, so DLDO1 (the CoreS3 LCD backlight) is disabled. The panel is still drawing, but the backlight is off.
+- AW9523 and the PY32 still answer normally (reads are stable, ID and known constants match).
+- Only the AXP2101 is in the state "I2C ACKs, but the internal registers are wiped".
 
-**推定原因** (確証 無し):
-- 仮説 A: PY32 LED 制御中の電気的ノイズ (WS2812 高周波信号、サーボ電源
-  on/off の突入電流) が I2C バス や AXP2101 入力に誘導 → AXP2101 内部
-  状態機 が落ちる
-- 仮説 B: 何らかのコード パスが AXP2101 に意図しない書込を出している (現
-  コード ベースでは grep 上見つからない)
-- 仮説 C: AXP2101 自体の thermal / UV fault モードに入って rail を全部 off
-  したまま再 init を受け付けなくなる
+**Likely cause** (not confirmed):
+- Hypothesis A: electrical noise while driving the PY32 LEDs (WS2812 high-frequency signalling, inrush when servo power switches) couples into the I2C bus or the AXP2101 and the AXP2101 state machine falls over.
+- Hypothesis B: some code path writes the AXP2101 by accident (a grep of the current tree does not find one).
+- Hypothesis C: the AXP2101 itself enters a thermal or undervoltage fault, turns every rail off, and then refuses re-init.
 
-**調査中の手段** (`main/i2c_dump.cpp`):
-- 起動直後に AXP2101 / AW9523 / PY32 のレジスタを一気にダンプ
-- `0x03` 等の HW 既知定数で sanity beacon
-- 2 連読で `*` 不安定マーカ
-- AXP2101 が writes を受け付けるかの probe (`reg 0x90 = 0xBF` 強制書込 → 再読)
+**What is being used to look** (`main/i2c_dump.cpp`):
+- Dump AXP2101, AW9523, and PY32 registers in one pass right after boot.
+- Sanity beacon against hardware constants such as `0x03`.
+- A `*` marker when two reads in a row disagree.
+- A probe of whether the AXP2101 still accepts writes (force `reg 0x90 = 0xBF`, then read it back).
 
-**現状の暫定対応**:
-- 物理: 発生したら USB + バッテリ同時抜き
-- ソフト: `kLedTaskDisabledForDebug = true` (項目 1 の措置と兼用) で
-  繰返し I2C 駆動を抑制
+**Current workaround**:
+- Physical: when it happens, unplug USB and the battery together.
+- Software: `kLedTaskDisabledForDebug = true` (shared with item 1) to stop the repeated I2C traffic.
 
-**根本対策候補**:
-- AXP2101 write probe の結果次第:
-  - 「書込みが効く」なら起動時に M5Unified の AXP2101 init を再実行する
-    回復ルーチンを追加
-  - 「効かない」なら原因は電気的、対策はハードウェア側 (バイパス コンデン
-    サ追加、I2C プルアップ強化、LED 電源分離) になる
+**Possible root fixes**:
+- Depends on the AXP2101 write probe:
+  - If writes still take effect, add a recovery path that re-runs M5Unified's AXP2101 init at boot.
+  - If writes do not take effect, the cause is electrical, and the fix is on the hardware side (bypass capacitors, stronger I2C pull-ups, a separate LED supply).
 
 ---
 
-## 3. cores3 の app パーティション余量が約 2%
+## 3. The cores3 app partition has about 2% free
 
-**症状**: cores3 向け `stackchan_idf.bin` が 4,093,376 バイト。app
-パーティションサイズは `0x400000`（4 MiB）。残り約 2%。リンカが
-パーティションほぼ満杯と警告する。
+**Symptom**: the cores3 `stackchan_idf.bin` is 4,093,376 bytes. The app partition is `0x400000` (4 MiB). About 2% is left. The linker warns that the partition is nearly full.
 
-**再現条件**:
-1. `BOARD=cores3` でビルド（ホスト `make build` / Docker
-   `make build-docker` いずれも）
-2. 生成物 `build-cores3/stackchan_idf.bin` のサイズを確認
+**How to reproduce**:
+1. Build with `BOARD=cores3` (host `make build` or Docker `make build-docker`).
+2. Check the size of `build-cores3/stackchan_idf.bin`.
 
-**推定原因**: CoreS3 / StopWatch は `partitions_16mb.csv` で OTA
-スロットあたり 4 MiB。現行ファーム（表情エンジン、会話、音声コーデック等）
-がスロット上限に近い。
+**Likely cause**: CoreS3 and StopWatch use `partitions_16mb.csv`, 4 MiB per OTA slot. The current firmware (expression engine, conversation, audio codecs, and so on) is close to that slot limit.
 
-**暫定対応**: 本版では扱わない。機能追加でリンク失敗した場合は、機能削減か
-パーティション再配分が必要。
+**Workaround**: not handled in this release. If a new feature fails to link, something has to be cut or the partitions have to be redrawn.
 
-**根本対策候補**:
-- app パーティションを広げる（storage 等を削る）
-- 未使用コンポーネント / ログ文字列の削減
+**Possible root fixes**:
+- Enlarge the app partition (shrink storage or another region).
+- Drop unused components or log strings.
 
 ---
 
-## 4. atoms3r / atoms3 の storage パーティション溢れ（原因は解消、未検証）
+## 4. atoms3r / atoms3 storage partition overflow (cause removed, not re-verified)
 
-**経緯**: 以前の版は顔アニメーション資源（約 5 MB）を storage パーティションの
-SPIFFS イメージとして焼いており、storage が 1 MiB の `atoms3r` / `atoms3` では
-`spiffsgen.py` が `SpiffsFullError` で止まり、両ボードのファームを出せなかった。
+**History**: an earlier build flashed face-animation assets (about 5 MB) as a SPIFFS image in the storage partition. On `atoms3r` and `atoms3`, where storage is 1 MiB, `spiffsgen.py` stopped with `SpiffsFullError` and those two board firmwares could not be produced.
 
-**現状**: v0.2.0 でこの資源と描画コンポーネントを削除したため、原因はなくなった。
-ただし両ボードのビルドと実機確認はまだ行っていない。CI の `release.yml` では
-両ボードを `allow_failure` のまま残し、通った場合だけ Release に添付する。
-
+**Now**: v0.2.0 removed those assets and the drawing component, so the cause is gone. Builds and on-device checks for both boards have not been done yet. CI `release.yml` still leaves both boards as `allow_failure` and attaches an artifact only when the build passes.

@@ -5,72 +5,63 @@ SPDX-License-Identifier: BSL-1.0
 
 # Avatar DSL
 
-Lua 風 imperative 言語 → `AVDS` バイトコード コンパイラ。Stack-chan ファームの
-`components/avatar_vm` がこのバイトコードを実行してアバターの顔を描画する。
-Node 18+ で動く CLI と、`<script type="module">` から直接 import できる
-ブラウザ実装が同じソースから動く (ESM)。
+A compiler from a small Lua-like imperative language to `AVDS` bytecode. The Stack-chan firmware's `components/avatar_vm` runs that bytecode to draw the avatar face. The same source is a Node 18+ CLI and a browser build you can import from `<script type="module">` (ESM).
 
-## なぜ DSL なのか
+## Why a DSL
 
-旧版は `components/avatar/{face,eye,eyebrow,mouth,effect}.cpp` で **C++ ハード
-コードされた描画処理**だったため、表情・パーツの座標・色・条件分岐を変えるたびに
-ファーム再ビルドが必要だった。バイトコードに切替えたことで:
+The old face was **drawing code hard-coded in C++** under `components/avatar/{face,eye,eyebrow,mouth,effect}.cpp`, so every change to an expression, a part's coordinates, a colour, or a branch needed a firmware rebuild. Bytecode changes that:
 
-1. `POST /api/avatar-dsl` (本体の Wi-Fi 設定エンドポイント) に `.avbc` を送る
-   だけで顔が即時 差し替わる
-2. デフォルト顔は `assets/default_face.avdsl` を CI でコンパイルしたものが
-   firmware に embed される (ソースは Git で差分管理可能)
-3. ブラウザのライブ プレビュー (`tools/settings.html` の avatar_module) も
-   同じバイトコードを走らせるので、編集 → ブラウザ確認 → 送信 のループが
-   ピクセル等価で回る
+1. Posting an `.avbc` to `POST /api/avatar-dsl` (the on-device Wi-Fi settings endpoint) swaps the face immediately.
+2. The default face is `assets/default_face.avdsl`, compiled in CI and embedded in the firmware (the source stays diffable in Git).
+3. The browser live preview (`avatar_module` in `tools/settings.html`) runs the same bytecode, so edit, check in the browser, and send stay pixel-equivalent.
 
-## 文法 — Lua 風 imperative
+## Grammar — Lua-like imperative
 
 ```lua
--- コメントは `-- ` から行末まで
--- リテラル: 1.5, 100, 0xFFFF, true, false
--- 識別子: snake_case
--- 演算子 (優先度 低→高):
+-- Comments run from `-- ` to the end of the line.
+-- Literals: 1.5, 100, 0xFFFF, true, false
+-- Identifiers: snake_case
+-- Operators, low precedence to high:
 --   or
 --   and
---   == != ~=                -- `~=` は bool XOR (Lua の `~=` を流用)
+--   == != ~=                -- `~=` is boolean XOR (the Lua token, with a different meaning)
 --   < <= > >=
 --   + -
 --   * / %
 --   unary -  /  not
--- ビルトイン定数 (コンパイラが値を埋め込み):
---   NEUTRAL=0 HAPPY=1 SAD=2 ANGRY=3 DOUBT=4 SLEEPY=5  -- 表情 enum
+-- Built-in constants (the compiler substitutes the value):
+--   NEUTRAL=0 HAPPY=1 SAD=2 ANGRY=3 DOUBT=4 SLEEPY=5  -- expression enum
 --   true=1 false=0
 
--- ユーザー関数
+-- User function
 fn helper(p1, p2)
-  let local_var = p1 + p2 * 2          -- 局所変数 (再代入可能)
+  let local_var = p1 + p2 * 2          -- local (can be assigned again)
   if local_var > 100 then
-    return                              -- 早期 return (引数なし)
+    return                              -- early return (no value)
   end
 end
 
--- 制御構文
+-- Control
 if cond then ... elif cond then ... else ... end
-while cond do ... end                   -- 無限ループ防止策は無し、責任は書き手
+while cond do ... end                   -- nothing stops an infinite loop; that is the author's job
 
--- 描画 builtins (戻り値なし):
+-- Drawing builtins (no return value):
 --   fill_rect(x, y, w, h, color)
 --   fill_circle(cx, cy, r, color)
 --   fill_triangle(x0, y0, x1, y1, x2, y2, color)
 --   begin_group(x, y, w, h) / end_group()
--- 計算 builtins (戻り値あり):
+-- Math builtins (return a value):
 --   min(a, b), max(a, b), clamp(v, lo, hi)
 --   abs(x), floor(x), round(x), sqrt(x)
---   sz(s)  -- max(1, s * canvas_scale)  (描画サイズの最小 1px 保証)
---   tx(bx) -- canvas_w/2 + (bx - 160) * canvas_scale   (320×240 設計座標を実画面 X に)
---   ty(by) -- canvas_h/2 + (by - 120) * canvas_scale   (同上 Y)
+--   sz(s)  -- max(1, s * canvas_scale)  (drawn size is at least 1 px)
+--   tx(bx) -- canvas_w/2 + (bx - 160) * canvas_scale   (320×240 design X to screen X)
+--   ty(by) -- canvas_h/2 + (by - 120) * canvas_scale   (same for Y)
 
--- read-only コンテキスト変数 (ホストから注入):
+-- Read-only context variables (injected by the host):
 --   canvas_w canvas_h canvas_scale now_ms
 --   breath eye_open gaze_h gaze_v mouth_open    -- 0..1 / -1..1
 --   expr expr_from expr_blend                     -- enum 0..5 / 0..1 ease
---   expr_hold_to expr_hold_blend                  -- interrupted pair (one-level nest)
+--   expr_hold_to expr_hold_blend                  -- interrupted pair (one level of nesting)
 --   primary background secondary balloon_fg balloon_bg   -- RGB565
 --   eye_radius eye_off_x eye_off_y
 --   brow_off_x brow_off_y
@@ -78,28 +69,26 @@ while cond do ... end                   -- 無限ループ防止策は無し、�
 --   mouth_min_w mouth_max_w mouth_min_h mouth_max_h
 --   eyebrows_visible
 
--- エントリ ポイント (必須・引数なし)
+-- Entry point (required, no arguments)
 fn draw()
   fill_circle(tx(160), ty(120), sz(eye_radius), primary)
 end
 ```
 
-詳細な例は [assets/default_face.avdsl](../../assets/default_face.avdsl) を参照。
+A fuller example is [assets/default_face.avdsl](../../assets/default_face.avdsl).
 
-### 同梱プリセット
+### Presets shipped in the tree
 
-`assets/` に置かれた `.avdsl` ファイルが利用可能なプリセット。WASM
-プレビュー (`wasm/avatar.html`) のヘッダ ボタンから即時切替でき、ファーム
-には `POST /api/avatar-dsl` で .avbc を送ると差し替わる。
+Every `.avdsl` file under `assets/` is a preset. The header buttons in the WASM preview (`wasm/avatar.html`) switch them immediately. On the device, `POST /api/avatar-dsl` with the `.avbc` swaps the face.
 
-| プリセット | ファイル | 概要 |
+| Preset | File | What it is |
 |---|---|---|
-| `default` | [default_face.avdsl](../../assets/default_face.avdsl) | 旧 C++ `face.cpp` 等価。6 表情 + 眉 + 表情エフェクト (heart / anger / sweat / …) のフル セット |
-| `omega` | [omega_mouth.avdsl](../../assets/omega_mouth.avdsl) | `default` の口を ω 形 (リング マスク + 中央ピーク) に差し替えた例。「パーツ 1 つだけ差し替える」サンプル |
-| `aokko` | [aokko_face.avdsl](../../assets/aokko_face.avdsl) | aokko-face スタイル: 縦長 pill 形の目 + 3 本まつげ (open は ⌒-fan、close は ‖‖‖)、六芒星の頬、横長口。眉と表情エフェクトは無し |
-| `grok` | [grok_face.avdsl](../../assets/grok_face.avdsl) | Grok ボット顔。円い体 + 非対称カプセル目。`expr_from`/`expr_hold_*`/`expr_blend` で表情パラメータを補間 |
+| `default` | [default_face.avdsl](../../assets/default_face.avdsl) | Equivalent to the old C++ `face.cpp`. Full set: 6 expressions, eyebrows, and expression effects (heart, anger, sweat, and the rest) |
+| `omega` | [omega_mouth.avdsl](../../assets/omega_mouth.avdsl) | `default` with the mouth replaced by an omega shape (a ring mask plus a centre peak). The sample for "swap one part" |
+| `aokko` | [aokko_face.avdsl](../../assets/aokko_face.avdsl) | aokko-face style: tall pill eyes, three lashes (an arc fan when open, three vertical bars when closed), a hexagram cheek, and a wide mouth. No eyebrows and no expression effects |
+| `grok` | [grok_face.avdsl](../../assets/grok_face.avdsl) | The Grok bot face. A round body and asymmetric capsule eyes. Expression parameters are interpolated with `expr_from`, `expr_hold_*`, and `expr_blend` |
 
-## バイトコード ファイル形式 (`.avbc`)
+## Bytecode file format (`.avbc`)
 
 ```
 Header (16 bytes, all little-endian):
@@ -116,27 +105,22 @@ Const table: const_count × (1 byte tag + payload)
   tag 0x03: RGB565 color (2 bytes)
 Fn table:   fn_count × 6 bytes
   u16 code_offset, u8 param_count, u8 local_count, u16 reserved
-Code: code_size bytes (JMP / Jz / Jnz オフセットの基準はこのセクション内)
+Code: code_size bytes (JMP / Jz / Jnz offsets are relative to this section)
 ```
 
-オペコード/var ID の真実源は [components/avatar_vm/include/avatar_vm/opcodes.hpp](../../components/avatar_vm/include/avatar_vm/opcodes.hpp)
-([tools/avatar_dsl/opcodes.js](opcodes.js) が JS 側ミラー)。スタック VM、
-値はすべて `float32` 単一型。
+The source of truth for opcodes and variable IDs is [components/avatar_vm/include/avatar_vm/opcodes.hpp](../../components/avatar_vm/include/avatar_vm/opcodes.hpp) ([tools/avatar_dsl/opcodes.js](opcodes.js) is the JavaScript mirror). It is a stack VM. Every value is a single `float32`.
 
-## 使い方
+## Usage
 
-### Node CLI (ビルド時 / 手動)
+### Node CLI (build time, or by hand)
 
 ```sh
 node tools/avatar_dsl/cli.mjs assets/default_face.avdsl /tmp/out.avbc
 ```
 
-ファーム ビルド (`make build`) は CMake (`components/avatar_vm/CMakeLists.txt`)
-が自動でこれを呼び、生成バイトコードを `EMBED_FILES` でファームに埋める。
-WASM プレビュー ビルド (`wasm/build.sh`) も同じ CLI を起動して
-`default_face_avbc.h` (バイト配列) を生成 → emcc に渡す。
+A firmware build (`make build`) calls this from CMake (`components/avatar_vm/CMakeLists.txt`) and embeds the bytecode with `EMBED_FILES`. The WASM preview build (`wasm/build.sh`) runs the same CLI to generate `default_face_avbc.h` (a byte array) and passes it to emcc.
 
-### ブラウザ
+### Browser
 
 ```html
 <script type="module">
@@ -150,42 +134,35 @@ WASM プレビュー ビルド (`wasm/build.sh`) も同じ CLI を起動して
 </script>
 ```
 
-成功時 200 + `{"ok":true,"saved":N,"live":true}` が返る (live=false は
-NVS には書けたが render task のホット スワップが失敗 — 通常起き得ない)。
+Success is HTTP 200 and `{"ok":true,"saved":N,"live":true}` (`live=false` means NVS was written but the render task failed to hot-swap, which should not happen).
 
-ライブ プレビューは `wasm/avatar_wasm.cpp` の `avatar_load_bytecode(ptr, len)`
-を `ccall` で呼べばその場で差し替わる (バイト配列を WASM heap に書いてから
-渡す)。
+For the live preview, `ccall` `avatar_load_bytecode(ptr, len)` in `wasm/avatar_wasm.cpp`. Copy the byte array onto the WASM heap first, then pass the pointer. The face swaps in place.
 
-### デフォルトへ戻す
+### Back to the default
 
 ```sh
 curl -X POST http://stackchan-XXXXXX.local/api/avatar-dsl/reset
 ```
 
-NVS からブロブを削除 + 起動時に embed されている default を再ロード
-(ハード リブート不要)。
+Deletes the blob from NVS and reloads the default embedded at build time. No hard reboot.
 
-## 制限事項
+## Limits
 
-- スタック深度 64、最大ローカル 256 (関数あたり)、最大関数数 256、
-  コード セクション 64 KiB
-- 数値型は `f32` のみ。色は `f32` で運び描画 API 投入時に `u16` キャスト
-- 文字列リテラルとテキスト描画は未対応 (balloon は引き続き C++ 実装)
-- `fill_round_rect` / `draw_round_rect` は予約 opcode (0x43/0x44) として
-  空けてあるが未実装
-- ループは `while` のみ。`for`、配列、テーブル、クロージャは無し
-- 浮動小数点除算で 0 を割ると `VmError::DivideByZero` で実行停止
-  (= 1 フレーム分の描画が中断、次フレームから再試行)
+- Stack depth 64, at most 256 locals per function, at most 256 functions, code section 64 KiB
+- The only numeric type is `f32`. Colours travel as `f32` and are cast to `u16` when a drawing call runs
+- No string literals and no text drawing (the balloon stays in C++)
+- `fill_round_rect` / `draw_round_rect` are reserved opcodes (0x43 / 0x44) and are not implemented
+- The only loop is `while`. There is no `for`, no arrays, no tables, and no closures
+- Dividing by zero in floating point stops that run with `VmError::DivideByZero` (that frame's drawing stops; the next frame tries again)
 
-## トラブルシュート
+## Troubleshooting
 
-| 症状 | 原因の可能性 |
+| What you see | Likely cause |
 |---|---|
-| `bad magic` | 別ファイル / 別バージョンの `.avbc` を送っている |
-| `bad version` | コンパイラが古い、または firmware がこの形式に未対応 |
-| ホット スワップ後に表情が変わらない | ホット スワップ自体は適用済み (NVS にも書かれた)、描画ループの判定式が分岐していないだけ。`expr` 変数を読んでいるか確認 |
-| パーツの位置がズレる (CoreS3 では合うが AtomS3R で見切れる) | 設計座標を実画面に写すラッパー (`tx/ty/sz`) を通していない |
-| `fill_circle` で表情変化のたびに古い円が残る | `begin_group` の bbox に最大変化レンジが入っていない (Direct Canvas 戦略の前提) |
+| `bad magic` | The file you sent is not an `.avbc`, or it is from another version |
+| `bad version` | The compiler is old, or this firmware does not know the format |
+| The expression does not change after a hot swap | The hot swap itself applied (and NVS was written). The draw loop's condition never branches. Check that it reads `expr` |
+| A part is in the right place on CoreS3 and clipped on AtomS3R | The design coordinates were not passed through `tx` / `ty` / `sz` |
+| An old circle stays on screen each time `fill_circle` changes the expression | The `begin_group` bounding box does not cover the full range of motion (what the direct-canvas strategy assumes) |
 
-詳細仕様 [docs/avatar_dsl_spec.md](../../docs/avatar_dsl_spec.md) も参照。
+The longer spec is [docs/avatar_dsl.md](../../docs/avatar_dsl.md).
