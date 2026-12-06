@@ -9,6 +9,7 @@
 
 #include <esp_log.h>
 #include <nvs.h>
+#include <sdkconfig.h>
 
 namespace stackchan::config::store {
 
@@ -20,6 +21,99 @@ constexpr const char* kNs = "stackchan_cfg";
 using registry::ApplyKind;
 using registry::SettingDescriptor;
 using registry::ValueType;
+
+const char* provider_name(Provider p)
+{
+    switch (p) {
+    case Provider::Gemini: return "Gemini";
+    case Provider::XiaoZhi: return "XiaoZhi";
+    case Provider::Xai: return "xAI";
+    case Provider::OpenAi: return "OpenAI";
+    }
+    return "OpenAI";
+}
+
+bool openai_key_set(const DeviceConfig& cfg)
+{
+    if (!cfg.openai_api_key.empty()) return true;
+#if defined(CONFIG_STACKCHAN_OPENAI_API_KEY)
+    return CONFIG_STACKCHAN_OPENAI_API_KEY[0] != '\0';
+#else
+    return false;
+#endif
+}
+
+// True when the selected backend has nothing to connect with. OpenAI also
+// counts the compile-time key, which app_main uses when NVS is empty.
+bool selected_credentials_empty(const DeviceConfig& cfg)
+{
+    switch (cfg.provider) {
+    case Provider::Gemini: return cfg.gemini_api_key.empty();
+    case Provider::XiaoZhi: return cfg.xiaozhi_url.empty();
+    case Provider::Xai: return cfg.xai_api_key.empty();
+    case Provider::OpenAi: return !openai_key_set(cfg);
+    }
+    return !openai_key_set(cfg);
+}
+
+void log_provider_once(const DeviceConfig& cfg)
+{
+    static bool logged = false;
+    if (logged) return;
+    logged = true;
+    ESP_LOGI(kTag, "provider=%s reason=%s openai_key=%s gemini_key=%s xiaozhi_url=%s xai_key=%s",
+             provider_name(cfg.provider), cfg.provider_select_reason,
+             openai_key_set(cfg) ? "yes" : "no", cfg.gemini_api_key.empty() ? "no" : "yes",
+             cfg.xiaozhi_url.empty() ? "no" : "yes", cfg.xai_api_key.empty() ? "no" : "yes");
+}
+
+// Missing provider key → firmware default (xAI). A stored choice whose own
+// key is empty falls back to xAI when that key is set. Never logs key text.
+void resolve_provider(nvs_handle_t h, DeviceConfig& cfg)
+{
+    std::uint8_t stored = 0;
+    const SettingDescriptor* provider_row = registry::find("provider");
+    const esp_err_t err =
+        provider_row == nullptr ? ESP_ERR_NVS_NOT_FOUND : nvs_get_u8(h, provider_row->nvs_key, &stored);
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        cfg.provider = Provider::Xai;
+        cfg.provider_select_reason = "NVS unset, firmware default xAI";
+    } else if (err != ESP_OK || stored > static_cast<std::uint8_t>(Provider::Xai)) {
+        cfg.provider = Provider::Xai;
+        cfg.provider_select_reason = "NVS provider out of range, firmware default xAI";
+    } else {
+        cfg.provider = static_cast<Provider>(stored);
+        cfg.provider_select_reason = "NVS selection";
+    }
+    if (cfg.provider != Provider::Xai && selected_credentials_empty(cfg) && !cfg.xai_api_key.empty()) {
+        static bool warned = false;
+        if (!warned) {
+            warned = true;
+            ESP_LOGW(kTag, "provider %s has no key but xAI key is set — falling back to xAI",
+                     provider_name(cfg.provider));
+        }
+        cfg.provider = Provider::Xai;
+        cfg.provider_select_reason = "selected provider has an empty key and the xAI key is set";
+    }
+}
+
+void resolve_operation_mode(DeviceConfig& cfg)
+{
+#if !defined(CONFIG_STACKCHAN_ASR_ENABLED)
+    if (cfg.operation_mode == OperationMode::AsrLocal) {
+        static bool warned = false;
+        if (!warned) {
+            warned = true;
+            ESP_LOGW(kTag,
+                     "operation_mode AsrLocal is stored but on-device ASR is disabled in this build — "
+                     "falling back to Conversation");
+        }
+        cfg.operation_mode = OperationMode::Conversation;
+    }
+#else
+    (void)cfg;
+#endif
+}
 
 std::string nvs_read_str(nvs_handle_t h, const char* key)
 {
@@ -134,10 +228,16 @@ DeviceConfig load()
 {
     nvs_handle_t h;
     esp_err_t err = nvs_open(kNs, NVS_READONLY, &h);
-    if (err == ESP_ERR_NVS_NOT_FOUND) return {};
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        DeviceConfig cfg;
+        log_provider_once(cfg);
+        return cfg;
+    }
     if (err != ESP_OK) {
         ESP_LOGW(kTag, "nvs_open(RO): %s", esp_err_to_name(err));
-        return {};
+        DeviceConfig cfg;
+        log_provider_once(cfg);
+        return cfg;
     }
     DeviceConfig cfg;
     for (const auto& d : registry::table()) {
@@ -160,7 +260,10 @@ DeviceConfig load()
             else                            cfg.operation_mode = OperationMode::MicLipSync;
         }
     }
+    resolve_provider(h, cfg);
+    resolve_operation_mode(cfg);
     nvs_close(h);
+    log_provider_once(cfg);
     return cfg;
 }
 

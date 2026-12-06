@@ -45,3 +45,8 @@ target_include_directories(conversation_test_control_dispatch PRIVATE ${CONVERSA
 target_link_libraries(conversation_test_control_dispatch PRIVATE cjson_host)
 target_compile_options(conversation_test_control_dispatch PRIVATE -Wall -Wextra)
 add_test(NAME control_dispatch COMMAND conversation_test_control_dispatch)
+
+add_executable(conversation_test_wake_phrase test_wake_phrase.cpp)
+target_include_directories(conversation_test_wake_phrase PRIVATE ${CONVERSATION_ROOT}/include)
+target_compile_options(conversation_test_wake_phrase PRIVATE -Wall -Wextra)
+add_test(NAME wake_phrase COMMAND conversation_test_wake_phrase)

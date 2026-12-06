@@ -526,9 +526,19 @@ extern "C" void app_main()
         cfg.jtts_idle_enabled = false;
         break;
     case stackchan::config::OperationMode::AsrLocal:
+#if defined(CONFIG_STACKCHAN_ASR_ENABLED)
         // ローカル音声 (ASR): マイクを ASR が占有するので会話も独り言も切る。
         cfg.openai_enabled = false;
         cfg.jtts_idle_enabled = false;
+#else
+        // Stored by an older build that offered the Japanese WakeNet probe.
+        // That mode is not in this firmware, and leaving it selected disables
+        // conversation. store::load() already rewrites it; this is the backup.
+        ESP_LOGW(kTag, "operation_mode AsrLocal is not in this build — using Conversation");
+        cfg.operation_mode = stackchan::config::OperationMode::Conversation;
+        cfg.openai_enabled = true;
+        cfg.jtts_idle_enabled = false;
+#endif
         break;
     case stackchan::config::OperationMode::EspNowRemote:
         // ESP-NOW リモコン: 頭部は受信ポーズが駆動する。会話も独り言も切り、
@@ -779,34 +789,40 @@ extern "C" void app_main()
     const char* api_key = "";
     const char* xiaozhi_url = "";
     const char* xiaozhi_token = "";
-    if (!cfg.openai_enabled) {
-        ESP_LOGI(kTag, "Conversation disabled by configuration");
-    } else if (cfg.provider == stackchan::config::Provider::Gemini) {
-        if (!cfg.gemini_api_key.empty()) {
-            api_key = cfg.gemini_api_key.c_str();
-        }
-        ESP_LOGI(kTag, "provider=Gemini Live, key=%s",
-                 api_key[0] ? "set" : "empty");
+    const char* provider_label = "OpenAI";
+    bool key_ready = false;
+    if (cfg.provider == stackchan::config::Provider::Gemini) {
+        provider_label = "Gemini";
+        key_ready = !cfg.gemini_api_key.empty();
+        if (cfg.openai_enabled && key_ready) api_key = cfg.gemini_api_key.c_str();
     } else if (cfg.provider == stackchan::config::Provider::Xai) {
-        if (!cfg.xai_api_key.empty()) {
-            api_key = cfg.xai_api_key.c_str();
-        }
-        ESP_LOGI(kTag, "provider=xAI voice, key=%s",
-                 api_key[0] ? "set" : "empty");
+        provider_label = "xAI";
+        key_ready = !cfg.xai_api_key.empty();
+        if (cfg.openai_enabled && key_ready) api_key = cfg.xai_api_key.c_str();
     } else if (cfg.provider == stackchan::config::Provider::XiaoZhi) {
+        provider_label = "XiaoZhi";
         // XiaoZhi is keyed by its server URL; the token is optional.
-        xiaozhi_url = cfg.xiaozhi_url.c_str();
-        xiaozhi_token = cfg.xiaozhi_token.c_str();
-        ESP_LOGI(kTag, "provider=XiaoZhi, url=%s token=%s",
-                 xiaozhi_url[0] ? "set" : "empty", xiaozhi_token[0] ? "set" : "empty");
-    } else {
-        if (!cfg.openai_api_key.empty()) {
-            api_key = cfg.openai_api_key.c_str();
-        } else {
-            api_key = CONFIG_STACKCHAN_OPENAI_API_KEY;
+        key_ready = !cfg.xiaozhi_url.empty();
+        if (cfg.openai_enabled && key_ready) {
+            xiaozhi_url = cfg.xiaozhi_url.c_str();
+            xiaozhi_token = cfg.xiaozhi_token.c_str();
         }
-        ESP_LOGI(kTag, "provider=OpenAI Realtime, key=%s",
-                 api_key[0] ? "set" : "empty");
+    } else {
+        provider_label = "OpenAI";
+        const char* openai_key = cfg.openai_api_key.empty() ? CONFIG_STACKCHAN_OPENAI_API_KEY
+                                                            : cfg.openai_api_key.c_str();
+        key_ready = openai_key[0] != '\0';
+        if (cfg.openai_enabled && key_ready) api_key = openai_key;
+    }
+    if (!cfg.openai_enabled) {
+        ESP_LOGW(kTag, "conversation disabled by operation mode %u — screen taps will not wake",
+                 static_cast<unsigned>(cfg.operation_mode));
+    }
+    // Presence only. The key / URL / token values are never printed.
+    ESP_LOGI(kTag, "provider=%s reason=%s key=%s", provider_label, cfg.provider_select_reason,
+             key_ready ? "yes" : "no");
+    if (cfg.provider == stackchan::config::Provider::XiaoZhi) {
+        ESP_LOGI(kTag, "xiaozhi token=%s", cfg.xiaozhi_token.empty() ? "no" : "yes");
     }
 
 #if CONFIG_STACKCHAN_CONVERSATION_ENABLED
