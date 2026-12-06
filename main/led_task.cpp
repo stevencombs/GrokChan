@@ -15,6 +15,7 @@
 #include "board/nekomimi_led_strip.hpp"
 #include "groki_motion/motion.hpp"
 #include "hang_diag.hpp"
+#include "voice_envelope.hpp"
 
 namespace stackchan::app {
 
@@ -22,7 +23,9 @@ namespace {
 
 constexpr const char* kTag = "led";
 // 10 Hz. Faster refresh crowded core 1 and dropped screen taps.
-constexpr TickType_t kPeriodTicks = pdMS_TO_TICKS(100);
+// 50 Hz, so a 25 ms attack is visible. I2C is skipped when the colour
+// has not moved.
+constexpr TickType_t kPeriodTicks = pdMS_TO_TICKS(20);
 
 inline std::uint8_t scale8(std::uint8_t c, std::uint8_t gain) noexcept {
     return static_cast<std::uint8_t>((static_cast<std::uint16_t>(c) * gain) / 255);
@@ -85,15 +88,12 @@ void led_task_entry(void* arg) {
         return;
     }
 
-#if CONFIG_GROKCHAN_DIAG
-    // Official StackChan body LEDs are the 12-pixel PY32 strip. GPIO9 did
-    // not move either ear on f0d65be, so the probe also tries the other
-    // documented data pins, one at a time, bright white.
+#if CONFIG_GROKCHAN_LED_PROBE
+    // Off unless GROKCHAN_LED_PROBE is set. The body LEDs are the PY32 strip.
     if (n == 12) {
         ESP_LOGI(kTag, "led probe: trying PY32 IO14 12x WS2812C (I2C 0x6F) bright white for 1500 ms");
     } else {
-        ESP_LOGI(kTag, "led probe: trying primary strip count=%u bright white for 1500 ms",
-                 static_cast<unsigned>(n));
+        ESP_LOGI(kTag, "led probe: trying primary strip count=%u bright white for 1500 ms", static_cast<unsigned>(n));
     }
     strip.fill(255, 255, 255);
     (void)strip.show();
@@ -121,11 +121,12 @@ void led_task_entry(void* arg) {
                              static_cast<std::uint8_t>(avatar::VoiceState::Speaking);
         const std::uint32_t now_ms = static_cast<std::uint32_t>(esp_timer_get_time() / 1000);
         const float mouth = state.face.mouth_open.load(std::memory_order_relaxed);
+        const std::uint8_t speak_color = state.led.speak_color.load(std::memory_order_relaxed);
 #if CONFIG_GROKCHAN_DIAG
         if (talking != was_talking) {
             if (talking && fx == groki_motion::DanceLed::None) {
-                ESP_LOGI(kTag, "speaking LEDs start: all %u pixels follow mouth_open (now %.2f)",
-                         static_cast<unsigned>(n), mouth);
+                ESP_LOGI(kTag, "speaking LEDs start: %u pixels, envelope %.2f, C64 color %u", static_cast<unsigned>(n),
+                         mouth, static_cast<unsigned>(speak_color));
             } else if (talking) {
                 ESP_LOGI(kTag, "speaking LEDs held: dance fx=%u owns the strip, pixels 0-%u", static_cast<unsigned>(fx),
                          static_cast<unsigned>(n - 1));
@@ -136,36 +137,52 @@ void led_task_entry(void* arg) {
 #endif
         was_talking = talking;
 
-        // Pulse every controllable LED with the speaking level. Off when idle.
-        // The steady green ear is not on this strip.
+        // Same envelope as the mouth. Off when idle. Colour steps on syllables.
+        std::uint8_t pr = 0;
+        std::uint8_t pg = 0;
+        std::uint8_t pb = 0;
         if (fx == groki_motion::DanceLed::Rainbow) {
             const std::uint8_t gain = bright < 96 ? 96 : bright;
-            std::uint8_t r = 0, g = 0, b = 0;
-            hue_to_rgb(static_cast<std::uint8_t>(now_ms / 8), r, g, b);
-            paint(strip, 0, n, scale8(r, gain), scale8(g, gain), scale8(b, gain));
+            hue_to_rgb(static_cast<std::uint8_t>(now_ms / 8), pr, pg, pb);
+            pr = scale8(pr, gain);
+            pg = scale8(pg, gain);
+            pb = scale8(pb, gain);
         } else if (fx == groki_motion::DanceLed::Gold) {
             const std::uint8_t gain = bright < 96 ? 96 : bright;
-            paint(strip, 0, n, scale8(255, gain), scale8(170, gain), scale8(32, gain));
+            pr = scale8(255, gain);
+            pg = scale8(170, gain);
+            pb = scale8(32, gain);
         } else if (fx == groki_motion::DanceLed::PinkCyan) {
             const std::uint8_t gain = bright < 96 ? 96 : bright;
-            paint(strip, 0, n, scale8(255, gain), scale8(40, gain), scale8(180, gain));
+            pr = scale8(255, gain);
+            pg = scale8(40, gain);
+            pb = scale8(180, gain);
         } else if (talking && mouth > 0.02f) {
             float m = mouth;
             if (m > 1.0f) {
                 m = 1.0f;
             }
-            const auto level = static_cast<std::uint8_t>(m * 255.0f);
-            paint(strip, 0, n, level, level, level);
-        } else {
-            paint(strip, 0, n, 0, 0, 0);
+            // Steps of 8 keep the I2C bus off a write that the eye will not see.
+            const auto level = static_cast<std::uint8_t>(static_cast<std::uint8_t>(m * 255.0f) & ~7u);
+            const auto& src = kC64SpeakPalette[speak_color % kC64SpeakPaletteCount];
+            pr = scale8(c64_led_channel(src.r), level);
+            pg = scale8(c64_led_channel(src.g), level);
+            pb = scale8(c64_led_channel(src.b), level);
         }
 
-        {
+        static std::uint8_t last_r = 1;
+        static std::uint8_t last_g = 1;
+        static std::uint8_t last_b = 1;
+        if (pr != last_r || pg != last_g || pb != last_b) {
+            paint(strip, 0, n, pr, pg, pb);
             DiagSpan refresh{DiagOwner::Led, DiagStage::LedRefreshEnter, DiagStage::LedRefreshExit, "led_refresh",
                              true};
             if (const auto shown = strip.show(); !shown) {
                 ESP_LOGW(kTag, "strip refresh failed");
             }
+            last_r = pr;
+            last_g = pg;
+            last_b = pb;
         }
         vTaskDelayUntil(&last_wake, kPeriodTicks);
     }

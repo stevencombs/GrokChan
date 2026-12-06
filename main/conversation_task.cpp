@@ -37,6 +37,7 @@
 #include "conversation/xiaozhi_client.hpp"
 #include "led_runtime.hpp"
 #include "utf8.hpp"
+#include "voice_envelope.hpp"
 
 #include <jtts/jtts.hpp>
 
@@ -923,6 +924,7 @@ private:
         }
         vTaskDelay(kI2sSettle);
         state_.face.mouth_open.store(0.0f, std::memory_order_relaxed);
+        state_.led.speak_color.store(0, std::memory_order_relaxed);
         // Safety net: log_playback_metrics already cleared these on
         // finish_speaking / barge_in, but recover_after_error skips that
         // path. Clear here so a stale pending entry from a half-finished
@@ -963,6 +965,8 @@ private:
         seg_next_ = 0;
         playback_start_ms_ = now_ms();
         playback_start_us_ = now_us();
+        voice_env_.reset(playback_start_ms_);
+        state_.led.speak_color.store(0, std::memory_order_relaxed);
         // The bottom caption was redrawn every frame and delayed the reply.
         state_.clear_balloon();
         set_local(Local::Speaking);
@@ -987,23 +991,33 @@ private:
     // 2 × kSegmentSamples (≈30–50 ms), which is below the perceptual
     // threshold and avoids needing a DMA position read out of M5.Speaker.
     void update_mouth() {
-        const std::size_t window = speaker_sample_rate_ * kEnvelopeStepMs / 1000u;
-        if (seg_pos_ < window) {
-            state_.face.mouth_open.store(0.0f, std::memory_order_relaxed);
-            return;
+        // Sample the audio the speaker should be emitting now, not the tail
+        // of the newest queued segment and not the packet as it arrived.
+        const std::uint32_t now = now_ms();
+        std::size_t heard = 0;
+        if (playback_start_ms_ != 0 && now >= playback_start_ms_) {
+            heard = static_cast<std::size_t>((now - playback_start_ms_) * speaker_sample_rate_ / 1000u);
         }
-        const std::size_t begin = seg_pos_ - window;
-        std::int32_t peak = 0;
-        for (std::size_t i = begin; i < begin + window; ++i) {
-            peak = std::max(peak, std::abs(static_cast<std::int32_t>(assistant_pcm_[i])));
+        if (heard > seg_pos_) {
+            heard = seg_pos_;
         }
-        state_.face.mouth_open.store(static_cast<float>(peak) / 32767.0f, std::memory_order_relaxed);
+        constexpr std::uint32_t kWindowMs = 20;
+        const std::size_t window = speaker_sample_rate_ * kWindowMs / 1000u;
+        float raw = 0.0f;
+        if (window > 0 && heard >= window && heard <= assistant_pcm_.size()) {
+            raw = rms_amplitude(assistant_pcm_.data() + (heard - window), window);
+        }
+        const float level = voice_env_.push(raw, now);
+        state_.face.mouth_open.store(level, std::memory_order_relaxed);
+        state_.led.speak_color.store(voice_env_.color, std::memory_order_relaxed);
     }
 
     void finish_speaking() {
         M5.Speaker.end();
         vTaskDelay(kI2sSettle);
         state_.face.mouth_open.store(0.0f, std::memory_order_relaxed);
+        state_.led.speak_color.store(0, std::memory_order_relaxed);
+        voice_env_.reset(now_ms());
         log_playback_metrics();
         // The reply ended. The conversation stays open until the next
         // screen tap, or until this idle window runs out.
@@ -1764,6 +1778,7 @@ private:
     // accepted setup). Capped backoff at kRecoverBackoffCapMs so prolonged
     // outages don't drag each retry past 30 s.
     unsigned consecutive_recover_failures_{0};
+    VoiceEnvelope voice_env_{};
 
     // --- audio-pipeline diagnostics ----------------------------------------
     // A chunk's identity is "the last sample offset in assistant_pcm_ at the

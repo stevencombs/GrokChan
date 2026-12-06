@@ -327,9 +327,29 @@ void render_task_entry(void* arg) {
         static framed_face::Clock face_clock;
         const auto pose = face_clock.update(now_ms, mouth_open, talking, face_mood, activity_edge);
 
+        // The bezel does not change with the mouth. Paint it when the HUD
+        // changes and otherwise redraw only the visor, so syllables can
+        // show up at about 30 fps. begin_frame() would clear the sprite.
+        static bool bezel_ready = false;
+        static int last_hud_bat = -2;
+        static bool last_hud_awake = false;
+        static bool last_hud_mute = false;
+        const int hud_bat = state->battery.pct.load(std::memory_order_relaxed);
+        const bool hud_awake = awake_icon;
+        const bool hud_mute = state->speaker.muted.load(std::memory_order_relaxed);
+        const bool hud_dirty =
+            !bezel_ready || hud_bat != last_hud_bat || hud_awake != last_hud_awake || hud_mute != last_hud_mute;
         if (framed) {
-            canvas.begin_frame(canvas.color565(0, 0, 0));
-            framed_face::draw(canvas, pose, true);
+            if (hud_dirty) {
+                canvas.begin_frame(canvas.color565(0, 0, 0));
+                framed_face::draw(canvas, pose, true);
+                bezel_ready = true;
+                last_hud_bat = hud_bat;
+                last_hud_awake = hud_awake;
+                last_hud_mute = hud_mute;
+            } else {
+                framed_face::draw_visor(canvas, pose);
+            }
         } else {
             static float ring_buf[aora::kOutFloats];
             aora::compose(avatar.draw_context(), now_ms, ring_buf);
@@ -380,12 +400,16 @@ void render_task_entry(void* arg) {
         // starves IDLE1 when another core-1 task is also busy: task_wdt then
         // barks every 5 s. Keep a 20 ms floor so IDLE always feeds the dog.
         {
-            constexpr TickType_t kRestFloor = pdMS_TO_TICKS(20);
+            // Visor-only frames are small. A 4 ms floor still yields to IDLE
+            // and leaves room for a 33 ms period. The 20 ms floor stays for
+            // the full-face path, which used to overrun and starve the idle task.
+            const TickType_t rest_floor = framed ? pdMS_TO_TICKS(4) : pdMS_TO_TICKS(20);
+            const std::uint32_t target_ms = framed ? 33u : kTargetFrameMs;
             const std::uint32_t frame_end = static_cast<std::uint32_t>(esp_timer_get_time() / 1000);
             const std::uint32_t spent = frame_end - now_ms;
-            TickType_t rest = spent >= kTargetFrameMs ? kRestFloor : pdMS_TO_TICKS(kTargetFrameMs - spent);
-            if (rest < kRestFloor) {
-                rest = kRestFloor;
+            TickType_t rest = spent >= target_ms ? rest_floor : pdMS_TO_TICKS(target_ms - spent);
+            if (rest < rest_floor) {
+                rest = rest_floor;
             }
             vTaskDelay(rest);
 

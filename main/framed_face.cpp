@@ -60,8 +60,9 @@ void mouth_mid(RichCanvas& c) {
 }
 
 void mouth_open(RichCanvas& c) {
-    c.fillRoundRect(118, 140, 84, 36, 14, mouth(c));
-    c.fillRoundRect(128, 148, 64, 20, 9, bg(c));
+    // Wider and taller than the icon "O" so a syllable reads as open.
+    c.fillRoundRect(104, 128, 112, 52, 20, mouth(c));
+    c.fillRoundRect(118, 140, 84, 28, 12, bg(c));
 }
 
 // Droopy lids and a frown. Same yellows and corner radius as the icon smile.

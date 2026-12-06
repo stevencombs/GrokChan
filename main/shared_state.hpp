@@ -288,6 +288,9 @@ public:
         // Happy-dance pattern (groki_motion::DanceLed). 0 is the normal
         // power light plus the right-ear speech cycle. led_task reads it.
         std::atomic<std::uint8_t> fx{0};
+        // Index into kC64SpeakPalette. The conversation task steps it on
+        // each syllable of the playback envelope. 0 when idle.
+        std::atomic<std::uint8_t> speak_color{0};
         // Gradient (rainbow) revolution period in tenths of a second.
         // 60 = 6.0 s (the historical hardcoded value). led_task uses
         // (period_ds / 10) as the divisor on the hue ramp. Clamped to >= 1
