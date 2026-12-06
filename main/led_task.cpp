@@ -3,6 +3,7 @@
 
 #include "led_task.hpp"
 
+#include <atomic>
 #include <cstdint>
 
 #include <esp_log.h>
@@ -22,11 +23,11 @@ namespace stackchan::app {
 namespace {
 
 constexpr const char* kTag = "led";
-// 20 Hz on this task, not the speaker task. 50 Hz on core 1 held the
-// shared In_I2C mutex often enough to stall playback and to trip the
-// lgfx mutex assert (docs/known_issues.md §1). Unchanged colours and a
-// failed write are not treated as done, so the next tick retries.
+// 20 Hz. The diag span only wraps show(), so an unchanged colour leaves
+// the heartbeat sitting on led_refresh_exit even while this loop is
+// running. g_loops is what proves the task is still scheduled.
 constexpr TickType_t kPeriodTicks = pdMS_TO_TICKS(50);
+std::atomic<std::uint32_t> g_loops{0};
 
 inline std::uint8_t scale8(std::uint8_t c, std::uint8_t gain) noexcept {
     return static_cast<std::uint8_t>((static_cast<std::uint16_t>(c) * gain) / 255);
@@ -109,10 +110,10 @@ void led_task_entry(void* arg) {
 #endif
     bool was_talking = false;
 
-    TickType_t last_wake = xTaskGetTickCount();
     for (;;) {
+        g_loops.fetch_add(1, std::memory_order_relaxed);
         if (state.i2c_quiesce.load(std::memory_order_acquire)) {
-            vTaskDelayUntil(&last_wake, kPeriodTicks);
+            vTaskDelay(kPeriodTicks);
             continue;
         }
 
@@ -120,7 +121,6 @@ void led_task_entry(void* arg) {
         const auto fx = static_cast<groki_motion::DanceLed>(state.led.fx.load(std::memory_order_relaxed));
         const bool talking = state.conv.voice_state.load(std::memory_order_relaxed) ==
                              static_cast<std::uint8_t>(avatar::VoiceState::Speaking);
-        const bool mouth_sync = state.led.mouth_sync_enabled.load(std::memory_order_relaxed);
         const std::uint32_t now_ms = static_cast<std::uint32_t>(esp_timer_get_time() / 1000);
         const float mouth = state.face.mouth_open.load(std::memory_order_relaxed);
         const std::uint8_t speak_color = state.led.speak_color.load(std::memory_order_relaxed);
@@ -159,9 +159,10 @@ void led_task_entry(void* arg) {
             pr = scale8(255, gain);
             pg = scale8(40, gain);
             pb = scale8(180, gain);
-        } else if (mouth_sync && talking) {
-            // Same 12 pixels on both sides of the PY32 strip. A floor keeps
-            // the C64 colour above the WS2812 black level while the mouth moves.
+        } else if (talking || mouth > 0.02f) {
+            // The mouth pose moves from mouth_open even when voice_state has
+            // not flipped to Speaking yet. Do not also require the settings
+            // flag; a true flag in NVS with a missed atomic left the strip dark.
             const auto level = speech_led_gain(mouth);
             if (level != 0) {
                 const auto& src = kC64SpeakPalette[speak_color % kC64SpeakPaletteCount];
@@ -189,16 +190,21 @@ void led_task_entry(void* arg) {
                 last_b = pb;
             }
         }
-        vTaskDelayUntil(&last_wake, kPeriodTicks);
+        vTaskDelay(kPeriodTicks);
     }
 }
 
 } // namespace
 
+std::uint32_t led_task_loops() noexcept {
+    return g_loops.load(std::memory_order_relaxed);
+}
+
 void start_led_task(LedTaskArgs& args) {
-    // Core 0, below the conversation task. The speaker DMA task is on core 1;
-    // sharing that core at 50 Hz was preempting inside the I2C unlock.
-    xTaskCreatePinnedToCore(led_task_entry, "led", 4096, &args, 1, nullptr, 0);
+    // Core 1, priority 2, as on the build where the strip tracked speech.
+    // Priority 1 on core 0 sat under Wi-Fi and the USB console, so the loop
+    // ran once at boot and then not again.
+    xTaskCreatePinnedToCore(led_task_entry, "led", 4096, &args, 2, nullptr, 1);
 }
 
 } // namespace stackchan::app

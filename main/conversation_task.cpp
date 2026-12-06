@@ -713,13 +713,17 @@ private:
             return;
         }
         if (local_ != Local::Listening && local_ != Local::Thinking && local_ != Local::Speaking) {
-            // The request stays latched until the session can take it.
+            // The session may still be connecting. The chirp does not wait
+            // for it. The request stays latched so the session opens later
+            // without a second beep.
             if (!screen_tap_noted_) {
                 screen_tap_noted_ = true;
+                (void)play_wake_beep();
                 ESP_LOGW(kTag, "screen tap waiting: session state %s", local_name(local_));
             }
             return;
         }
+        const bool already_chirped = screen_tap_noted_;
         screen_tap_noted_ = false;
         const std::uint32_t now = now_ms();
         state_.screen_wake_request.store(false, std::memory_order_relaxed);
@@ -743,9 +747,8 @@ private:
         state_.clear_balloon();
         mark_awake();
         arm_drop_reply();
-        // Beep before the mic is recording again so the chirp is not
-        // transcribed as the user, and so it does not share I2S with the mic.
-        const bool mic_stopped = play_wake_beep();
+        // Already chirped if the tap arrived while the socket was still down.
+        const bool mic_stopped = already_chirped ? false : play_wake_beep();
         if (mic_stopped || local_ != Local::Listening) {
             enter_listening();
         }
@@ -1298,12 +1301,11 @@ private:
                     ESP_LOGI(kTag, "wake phrase heard%s", wake_only ? " (no question)" : "");
                     wake_fragment_.clear();
                     wake_fragment_ms_ = 0;
-                    // A partial transcript and the final one both contain the
-                    // wake phrase. Beep only on the edge into awake, or the
-                    // robot chirps twice for one "retro bot".
-                    const bool newly_awake = !session_awake();
+                    // The chirp is local. It does not wait for the session to
+                    // be Listening, and a second copy of the same transcript
+                    // inside the cooldown does not chirp again.
                     mark_awake();
-                    const bool mic_stopped = newly_awake && play_wake_beep();
+                    const bool mic_stopped = play_wake_beep();
                     if (wake_only) {
                         // The model answers the bare wake with a hello. Drop
                         // that audio. The beep is the acknowledgement.
@@ -1790,6 +1792,7 @@ private:
     config::Provider provider_;
     board::Si12tTouch* touch_; // top touch sensor for barge-in (may be null)
     std::uint32_t last_screen_wake_ms_{0};
+    std::uint32_t last_wake_beep_ms_{0};
     // One log per latched tap while the session cannot take it yet.
     bool screen_tap_noted_{false};
     // Awake until this uptime. 0 means the wake phrase or a screen tap is
@@ -1860,9 +1863,18 @@ private:
     bool play_wake_beep() {
         if (state_.speaker.muted.load(std::memory_order_relaxed))
             return false;
-        const int saved = M5.Speaker.getVolume();
+        const std::uint32_t now = now_ms();
+        // One chirp per wake. A partial transcript and the final one both
+        // match, and a tap while connecting is followed by the same tap
+        // once the session is up.
+        if (last_wake_beep_ms_ != 0 && static_cast<std::uint32_t>(now - last_wake_beep_ms_) < 1500) {
+            return M5.Mic.isRecording() != 0;
+        }
+        last_wake_beep_ms_ = now;
+
+        int saved = M5.Speaker.getVolume();
         if (saved <= 0)
-            return false;
+            saved = 48;
 
         const bool mic_on = M5.Mic.isRecording() != 0;
         if (mic_on) {
