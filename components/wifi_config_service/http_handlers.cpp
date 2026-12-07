@@ -1577,6 +1577,11 @@ esp_err_t handle_mcp_say_post(httpd_req_t* req)
     case McpSayOutcome::Unavailable:
         return send_say_json(req, "503 Service Unavailable",
                              R"({"ok":false,"error":"voice session unavailable"})");
+    case McpSayOutcome::Refused: {
+        const std::string body = std::string{R"({"ok":false,"error":"xai refused","handshake":)"} +
+                                 conversation::xai_last_handshake_json() + "}";
+        return send_say_json(req, "402 Payment Required", body.c_str());
+    }
     case McpSayOutcome::BadRequest: {
         const char* message = result.error != nullptr ? result.error : "bad request";
         char body[96];

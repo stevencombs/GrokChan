@@ -1072,9 +1072,6 @@ private:
         cJSON_AddStringToObject(in_fmt, "type", "audio/pcmu");
         cJSON* tr = cJSON_AddObjectToObject(in, "transcription");
         cJSON_AddStringToObject(tr, "language_hint", "en");
-        cJSON* keyterms = cJSON_AddArrayToObject(tr, "keyterms");
-        cJSON_AddItemToArray(keyterms, cJSON_CreateString("retro bot"));
-
         cJSON* out = cJSON_AddObjectToObject(audio, "output");
         cJSON* out_fmt = cJSON_AddObjectToObject(out, "format");
         cJSON_AddStringToObject(out_fmt, "type", "audio/pcmu");

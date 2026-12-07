@@ -218,7 +218,6 @@ void event_handler(void* /*arg*/, esp_event_base_t base, int32_t id, void* data)
                 ESP_LOGW(kTag, "SNTP sync timeout (will keep trying in background)");
             }
         }
-        wifi_config::netdiag_request();
     }
 }
 

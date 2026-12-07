@@ -104,6 +104,10 @@ constexpr std::uint32_t kThinkingFaceMs = 12000;
 constexpr std::uint32_t kSpeakingTimeoutMs = 30000;
 constexpr std::uint32_t kReconnectBackoffBaseMs = 500;
 constexpr std::uint32_t kReconnectBackoffCapMs = 30u * 1000u;
+// Close an xAI session after this long with no user speech and no assistant
+// audio. A hard cap ends it even if the room stays noisy.
+constexpr std::uint32_t kIdleHangupMs = 30000;
+constexpr std::uint32_t kSessionCapMs = 5u * 60u * 1000u;
 
 // Local half-duplex state machine. Distinct from conv::ConversationState
 // (which tracks the protocol) because we hold "Speaking" until the speaker
@@ -114,6 +118,7 @@ enum class Local : std::uint8_t {
     Thinking,  // speech_stopped seen; accumulating the reply
     Speaking,  // playing the reply through the speaker
     Yielded,   // I2S handed off to BLE audio streamer (mic + speaker ended)
+    Idle,      // xAI is not connected; a face tap or /mcp/say opens a session
 };
 
 // Built-in persona, used when the device setting `system-prompt` is empty.
@@ -321,7 +326,13 @@ public:
         }
         client_->set_event_callback([this](const conv::ConversationEvent& ev) { enqueue_event(ev); });
 
-        (void)connect_with_retries("initial connect", /*allow_audio_abort=*/false);
+        if (on_demand()) {
+            clear_awake();
+            set_local(Local::Idle);
+            ESP_LOGI(kTag, "xAI stays idle until a screen tap or /mcp/say");
+        } else {
+            (void)connect_with_retries("initial connect", /*allow_audio_abort=*/false);
+        }
 
         for (;;) {
             // Full conversation shutdown for BLE audio streaming. Yielding
@@ -355,8 +366,11 @@ public:
             if (local_ == Local::Yielded) {
                 ESP_LOGI(kTag, "BLE audio done — restarting conversation");
                 state_.conv.yielded_i2s.store(false, std::memory_order_release);
-                if (!connect_with_retries("reconnect after BLE audio",
-                                          /*allow_audio_abort=*/true)) {
+                if (on_demand()) {
+                    session_open_ = false;
+                    set_local(Local::Idle);
+                } else if (!connect_with_retries("reconnect after BLE audio",
+                                                 /*allow_audio_abort=*/true)) {
                     continue;
                 }
                 // connect() leaves us in Local::Init waiting for the
@@ -414,10 +428,10 @@ private:
             " Always speak English. Never speak Chinese or Japanese. "
             "Speak the answer yourself. A tool call does not replace speaking. "
             "Use web search only when they ask for news, weather, or a fact you do not know. "
-            "Stay quiet until the user says retro bot or taps your screen. "
+            "The user already tapped your screen or asked you to speak, so answer them. "
             "Do not introduce yourself. Never say your name unless they ask who you are. "
-            "A wake phrase or a screen tap is not a question. Wait for what they want, then answer. "
-            "After they start a conversation, keep talking with them until they tap the screen again. "
+            "A screen tap is not a question. Wait for what they want, then answer. "
+            "Keep talking with them until they go quiet or tap the screen again. "
             "When the user asks to change the volume, call set_volume, then say the new level. "
             "When the user asks you to look a certain way, call set_expression. "
             "The names are neutral, happy, sad, angry, doubt, confused, surprised, and sleepy. "
@@ -490,9 +504,6 @@ private:
         config_ = cfg;
 
         set_local(Local::Init);
-        if (provider_ == config::Provider::Xai) {
-            wifi_config::netdiag_ensure();
-        }
         auto r = client_->start(config_);
         if (!r) {
             ESP_LOGE(kTag, "client start failed: %d", static_cast<int>(r.error()));
@@ -667,7 +678,7 @@ private:
             ESP_LOGI(kTag, "session %s → %s", local_name(local_), local_name(s));
         }
         local_ = s;
-        state_.conv.idle.store(s == Local::Listening, std::memory_order_relaxed);
+        state_.conv.idle.store(s == Local::Listening || s == Local::Idle, std::memory_order_relaxed);
         using avatar::VoiceState;
         VoiceState vs = VoiceState::Idle;
         switch (s) {
@@ -687,6 +698,7 @@ private:
             break;
         case Local::Init:
         case Local::Yielded:
+        case Local::Idle:
             vs = VoiceState::Idle;
             break;
         }
@@ -716,8 +728,106 @@ private:
         case Local::Yielded:
             cs = ConvStatus::Yielded;
             break;
+        case Local::Idle:
+            cs = ConvStatus::Idle;
+            break;
         }
         state_.conv.status.store(cs, std::memory_order_relaxed);
+    }
+
+    bool on_demand() const {
+        return provider_ == config::Provider::Xai;
+    }
+
+    void touch_activity() {
+        last_activity_ms_ = now_ms();
+    }
+
+    void end_session(bool refused, bool error_face) {
+        if (hanging_up_) {
+            return;
+        }
+        hanging_up_ = true;
+        const bool had_say = scripted_inflight_ || conv::scripted_say_pending();
+        if (had_say) {
+            conv::scripted_say_set_result(refused ? conv::SayResult::Refused : conv::SayResult::Failed);
+        }
+        if (scripted_inflight_) {
+            complete_scripted_say(false);
+        } else if (conv::scripted_say_pending()) {
+            conv::scripted_say_set_phase(conv::SayPhase::Down);
+            (void)conv::scripted_say_abandon();
+        }
+        if (client_ != nullptr) {
+            client_->stop();
+        }
+        if (M5.Mic.isRecording() != 0) {
+            M5.Mic.end();
+        }
+        M5.Speaker.stop();
+        assistant_pcm_.clear();
+        pending_chunks_.clear();
+        audio_complete_ = false;
+        assistant_text_.clear();
+        user_speaking_ = false;
+        session_open_ = false;
+        state_.conv.active.store(false, std::memory_order_relaxed);
+        clear_awake();
+        set_local(Local::Idle);
+        if (error_face) {
+            state_.face.expression.store(static_cast<int>(avatar::Expression::Doubt), std::memory_order_relaxed);
+            state_.conv.status.store(ConvStatus::Error, std::memory_order_relaxed);
+            error_until_ms_ = now_ms() + 4000;
+            ESP_LOGW(kTag, "xAI session stopped; waiting for the next tap");
+        } else {
+            error_until_ms_ = 0;
+            ESP_LOGI(kTag, "xAI session closed");
+        }
+        hanging_up_ = false;
+    }
+
+    void begin_on_demand(bool chirp) {
+        if (session_open_ || client_ == nullptr) {
+            return;
+        }
+        if (chirp) {
+            (void)play_wake_beep();
+        }
+        const std::uint32_t now = now_ms();
+        awake_until_ms_ = now + kSessionCapMs;
+        state_.conv.awake_until_ms.store(awake_until_ms_, std::memory_order_relaxed);
+        session_open_ = true;
+        hanging_up_ = false;
+        session_started_ms_ = now;
+        last_activity_ms_ = now;
+        error_until_ms_ = 0;
+        consecutive_recover_failures_ = 0;
+        set_local(Local::Init);
+        ESP_LOGI(kTag, "opening xAI session (%s)", chirp ? "screen tap" : "mcp say");
+        if (!connect()) {
+            wifi_config::netdiag_ensure();
+            end_session(/*refused=*/false, /*error_face=*/true);
+        }
+    }
+
+    void maybe_hangup() {
+        if (!on_demand() || !session_open_ || hanging_up_) {
+            return;
+        }
+        if (local_ != Local::Listening && local_ != Local::Thinking && local_ != Local::Speaking) {
+            return;
+        }
+        const std::uint32_t now = now_ms();
+        if (session_started_ms_ != 0 && now - session_started_ms_ >= kSessionCapMs) {
+            ESP_LOGI(kTag, "session cap (%u ms) — hanging up", static_cast<unsigned>(kSessionCapMs));
+            end_session(false, false);
+            return;
+        }
+        const bool quiet = local_ == Local::Listening && !user_speaking_ && !scripted_inflight_;
+        if (quiet && last_activity_ms_ != 0 && now - last_activity_ms_ >= kIdleHangupMs) {
+            ESP_LOGI(kTag, "idle %u ms — hanging up", static_cast<unsigned>(kIdleHangupMs));
+            end_session(false, false);
+        }
     }
 
     // First face tap starts a session. The next tap ends it. Taps that
@@ -725,6 +835,23 @@ private:
     void maybe_screen_wake() {
         if (!state_.screen_wake_request.load(std::memory_order_relaxed)) {
             screen_tap_noted_ = false;
+            return;
+        }
+        if (on_demand() && !session_open_) {
+            const std::uint32_t now = now_ms();
+            if (last_screen_wake_ms_ != 0 && now - last_screen_wake_ms_ < 700) {
+                return;
+            }
+            state_.screen_wake_request.store(false, std::memory_order_relaxed);
+            screen_tap_noted_ = false;
+            last_screen_wake_ms_ = now;
+            begin_on_demand(true);
+            return;
+        }
+        if (on_demand() && session_open_ && local_ == Local::Init) {
+            state_.screen_wake_request.store(false, std::memory_order_relaxed);
+            ESP_LOGI(kTag, "screen tap cancelled the connect");
+            end_session(false, false);
             return;
         }
         if (local_ != Local::Listening && local_ != Local::Thinking && local_ != Local::Speaking) {
@@ -753,7 +880,11 @@ private:
         // Awake, or still speaking after the window slid: this tap ends it.
         // A Thinking turn that is still asleep is noise, and a tap opens.
         if (session_awake() || local_ == Local::Speaking) {
-            close_voice_session();
+            if (on_demand()) {
+                end_session(false, false);
+            } else {
+                close_voice_session();
+            }
             last_screen_wake_ms_ = now;
             ESP_LOGI(kTag, "screen tap closed the session");
             return;
@@ -875,6 +1006,11 @@ private:
             return;
         }
         scripted_inflight_ = false;
+        if (played) {
+            conv::scripted_say_set_result(conv::SayResult::Spoken);
+        } else if (conv::scripted_say_result() == conv::SayResult::Pending) {
+            conv::scripted_say_set_result(conv::SayResult::Failed);
+        }
         const bool kana = scripted_kana_;
         std::string text = std::move(scripted_text_);
         scripted_text_.clear();
@@ -893,8 +1029,20 @@ private:
     void service_state() {
         expire_drop_reply();
         maybe_screen_wake();
+        if (on_demand() && local_ == Local::Idle && error_until_ms_ != 0 && now_ms() >= error_until_ms_) {
+            error_until_ms_ = 0;
+            state_.conv.status.store(ConvStatus::Idle, std::memory_order_relaxed);
+            state_.face.expression.store(static_cast<int>(avatar::Expression::Neutral), std::memory_order_relaxed);
+        }
+        if (on_demand() && !session_open_ && local_ == Local::Idle && conv::scripted_say_pending()) {
+            begin_on_demand(false);
+        }
+        maybe_hangup();
         note_say_phase();
         switch (local_) {
+        case Local::Idle:
+            vTaskDelay(pdMS_TO_TICKS(20));
+            break;
         case Local::Init:
             vTaskDelay(pdMS_TO_TICKS(20));
             break;
@@ -1176,6 +1324,7 @@ private:
         // screen tap, or until this idle window runs out.
         if (awake_until_ms_ != 0)
             mark_awake();
+        touch_activity();
         complete_scripted_say(true);
         enter_listening();
     }
@@ -1268,12 +1417,17 @@ private:
             // session without losing the conversation context. Not a
             // failure, so don't bump the backoff counter.
             ESP_LOGI(kTag, "GoingAway: timeLeft=%s → proactive reconnect", ev.text.c_str());
-            recover_after_error(/*from_failure=*/false);
+            if (on_demand()) {
+                end_session(false, false);
+            } else {
+                recover_after_error(/*from_failure=*/false);
+            }
             break;
 
         case conv::ConversationEventType::SpeechStarted:
             ESP_LOGI(kTag, "user speech started");
             user_speaking_ = true;
+            touch_activity();
             state_.note_face_activity();
             // The user is actually talking to us — this is the listening
             // window. SpeechStopped flips Local to Thinking which overwrites
@@ -1381,6 +1535,7 @@ private:
             break;
 
         case conv::ConversationEventType::AssistantAudioChunk:
+            touch_activity();
             if (discard_reply_ && !scripted_inflight_)
                 break;
             if (scripted_inflight_)
@@ -1497,8 +1652,24 @@ private:
             const bool transport_error =
                 ev.error == conv::ConversationError::NotConnected || ev.error == conv::ConversationError::TransportInit;
             if (transport_error) {
-                ESP_LOGE(kTag, "transport error: %s — reconnecting", ev.text.c_str());
-                recover_after_error();
+                if (on_demand()) {
+                    if (hanging_up_ || !session_open_) {
+                        break;
+                    }
+                    const int http = xai_ != nullptr ? xai_->last_upgrade_status() : 0;
+                    const bool refused = http == 401 || http == 402 || http == 403;
+                    ESP_LOGW(kTag, "xAI session ended (%s) http=%d", ev.text.c_str(), http);
+                    if (!state_.conv.active.load(std::memory_order_relaxed)) {
+                        wifi_config::netdiag_ensure();
+                        if (xai_ != nullptr && http > 0 && http != 101) {
+                            xai_->describe_rejected_upgrade();
+                        }
+                    }
+                    end_session(refused, true);
+                } else {
+                    ESP_LOGE(kTag, "transport error: %s — reconnecting", ev.text.c_str());
+                    recover_after_error();
+                }
             } else {
                 ESP_LOGW(kTag, "server error (non-fatal): %s", ev.text.c_str());
                 if (scripted_inflight_ && local_ != Local::Speaking && assistant_pcm_.empty()) {
@@ -1798,6 +1969,8 @@ private:
             return "Speaking";
         case Local::Yielded:
             return "Yielded";
+        case Local::Idle:
+            return "Idle";
         }
         return "?";
     }
@@ -1813,6 +1986,11 @@ private:
     // Awake until this uptime. 0 means the wake phrase or a screen tap is
     // still required. Sliding window, extended by each accepted turn.
     std::uint32_t awake_until_ms_{0};
+    bool session_open_{false};
+    bool hanging_up_{false};
+    std::uint32_t session_started_ms_{0};
+    std::uint32_t last_activity_ms_{0};
+    std::uint32_t error_until_ms_{0};
     // Reply audio is buffered, not played, until the transcript is accepted.
     bool hold_for_wake_{false};
     // Set when a tap ends the session, or when a bare wake must not be

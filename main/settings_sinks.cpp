@@ -18,6 +18,7 @@
 #include <M5Unified.h>
 #include <esp_heap_caps.h>
 #include <esp_log.h>
+#include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/idf_additions.h>
 #include <freertos/task.h>
@@ -538,11 +539,26 @@ void register_mcp_sinks()
         const auto chars = static_cast<unsigned>(parsed.text.size());
         switch (accept) {
         case stackchan::conversation::SayAccept::PlayNow:
-            ESP_LOGI(kTag, "mcp say engine=xai queued=no speaker=%s chars=%u", label.c_str(), chars);
-            return McpSayResult{McpSayOutcome::Accepted, nullptr};
-        case stackchan::conversation::SayAccept::Queued:
-            ESP_LOGI(kTag, "mcp say engine=xai queued=yes speaker=%s chars=%u", label.c_str(), chars);
-            return McpSayResult{McpSayOutcome::Queued, nullptr};
+        case stackchan::conversation::SayAccept::Queued: {
+            ESP_LOGI(kTag, "mcp say engine=xai queued=%s speaker=%s chars=%u",
+                     accept == stackchan::conversation::SayAccept::Queued ? "yes" : "no", label.c_str(), chars);
+            const std::int64_t deadline = esp_timer_get_time() + (5LL * 60 + 20) * 1000000LL;
+            while (esp_timer_get_time() < deadline) {
+                const auto result = stackchan::conversation::scripted_say_result();
+                if (result == stackchan::conversation::SayResult::Spoken) {
+                    return McpSayResult{McpSayOutcome::Accepted, nullptr};
+                }
+                if (result == stackchan::conversation::SayResult::Refused) {
+                    return McpSayResult{McpSayOutcome::Refused, nullptr};
+                }
+                if (result == stackchan::conversation::SayResult::Failed) {
+                    return McpSayResult{McpSayOutcome::Unavailable, nullptr};
+                }
+                vTaskDelay(pdMS_TO_TICKS(50));
+            }
+            stackchan::conversation::scripted_say_set_result(stackchan::conversation::SayResult::Failed);
+            return McpSayResult{McpSayOutcome::Unavailable, nullptr};
+        }
         case stackchan::conversation::SayAccept::Busy:
             ESP_LOGI(kTag, "mcp say busy speaker=%s chars=%u", label.c_str(), chars);
             return McpSayResult{McpSayOutcome::Busy, nullptr};

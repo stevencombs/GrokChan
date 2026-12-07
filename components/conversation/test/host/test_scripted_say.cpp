@@ -60,7 +60,7 @@ void test_decide() {
     CHECK(decide_say(SayPhase::Busy, false, true) == SayAccept::Queued);
     CHECK(decide_say(SayPhase::Busy, true, false) == SayAccept::Busy);
     CHECK(decide_say(SayPhase::Ready, true, true) == SayAccept::Busy);
-    CHECK(decide_say(SayPhase::Down, false, false) == SayAccept::Unavailable);
+    CHECK(decide_say(SayPhase::Down, false, false) == SayAccept::Queued);
     CHECK(decide_say(SayPhase::Down, false, true) == SayAccept::Jtts);
     CHECK(decide_say(SayPhase::Down, true, true) == SayAccept::Busy);
 }
@@ -146,7 +146,9 @@ void test_mailbox() {
     english.speaker = "retroBot";
     english.kana = false;
 
-    CHECK(scripted_say_submit(english) == SayAccept::Unavailable);
+    CHECK(scripted_say_submit(english) == SayAccept::Queued);
+    CHECK(scripted_say_pending());
+    scripted_say_reset();
     CHECK(!scripted_say_pending());
 
     SayJob kana;

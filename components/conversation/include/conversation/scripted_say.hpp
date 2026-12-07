@@ -25,7 +25,7 @@ enum class SayAccept : std::uint8_t {
     PlayNow,      // inject into the live xAI session now
     Queued,       // one slot, spoken when the current turn drains
     Busy,         // the one slot is already taken → HTTP 409
-    Unavailable,  // xAI session is down and the text is not kana → HTTP 503
+    Unavailable,  // xAI is not the provider and the text is not kana → HTTP 503
     Jtts,         // kana, and xAI is down → on-device Japanese engine
 };
 
@@ -65,10 +65,21 @@ std::string verbatim_response_json(std::string_view text);
 // Empty or fully stripped labels become "-".
 std::string say_log_label(std::string_view speaker);
 
+// Outcome of a line the HTTP handler is waiting on.
+enum class SayResult : std::uint8_t {
+    None,
+    Pending,
+    Spoken,
+    Refused, // xAI upgrade returned 401, 402, or 403
+    Failed,
+};
+
 // One-deep mailbox shared by the HTTP sink and the conversation task.
 void scripted_say_set_phase(SayPhase phase);
 SayPhase scripted_say_phase();
 SayAccept scripted_say_submit(SayJob job);
+SayResult scripted_say_result();
+void scripted_say_set_result(SayResult result);
 // Pops the waiting job only while the phase is Ready.
 bool scripted_say_take(SayJob& out);
 bool scripted_say_pending();

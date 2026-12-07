@@ -201,9 +201,10 @@ enum class McpSayOutcome : std::uint8_t {
     Accepted,     // xAI session will speak it on the next loop
     Queued,       // xAI session is mid-turn; spoken when playback drains
     Busy,         // a scripted line is already waiting → 409
-    Unavailable,  // no xAI session and the text is not kana → 503
+    Unavailable,  // no xAI client and the text is not kana → 503
     Jtts,         // kana fallback; the on-device engine was started
     BadRequest,   // body or expression rejected → 400
+    Refused,      // xAI upgrade returned 401, 402, or 403 → 402
 };
 
 // `body` is the raw POST body (plain text, or JSON with text / expression /

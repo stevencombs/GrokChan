@@ -181,6 +181,8 @@ const char* session_name(int session) {
         return "Reconnecting";
     case ConvStatus::Error:
         return "Error";
+    case ConvStatus::Idle:
+        return "Idle";
     default:
         return "?";
     }

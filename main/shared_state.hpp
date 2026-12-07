@@ -29,6 +29,7 @@ enum class ConvStatus : int {
     Yielded,      // handed off to BLE / Wi-Fi audio streaming
     Reconnecting, // recovering after a transport error
     Error,        // connect attempt failed
+    Idle,         // xAI is up on Wi-Fi and waiting for a face tap or /mcp/say
 };
 
 // A value guarded by a mutex with a lock-free version counter: the writer
