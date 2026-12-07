@@ -59,6 +59,11 @@ target_link_libraries(conversation_test_scripted_say PRIVATE cjson_host Threads:
 target_compile_options(conversation_test_scripted_say PRIVATE -Wall -Wextra)
 add_test(NAME scripted_say COMMAND conversation_test_scripted_say)
 
+add_executable(conversation_test_session_policy test_session_policy.cpp)
+target_include_directories(conversation_test_session_policy PRIVATE ${CONVERSATION_ROOT}/include)
+target_compile_options(conversation_test_session_policy PRIVATE -Wall -Wextra)
+add_test(NAME session_policy COMMAND conversation_test_session_policy)
+
 add_executable(conversation_test_retrobot_persona test_retrobot_persona.cpp)
 target_include_directories(conversation_test_retrobot_persona PRIVATE ${CONVERSATION_ROOT}/include)
 target_compile_options(conversation_test_retrobot_persona PRIVATE -Wall -Wextra)

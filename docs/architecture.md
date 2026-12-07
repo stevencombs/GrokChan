@@ -4,7 +4,7 @@ English · [Chinese](architecture.zh-CN.md)
 
 Groki Bot has three layers. Each one is optional on top of the one before it:
 
-1. **Firmware** on the robot (M5Stack CoreS3 with a Stack-chan base). On its own it talks to OpenAI Realtime, Gemini Live, or xAI speech with your API key. The xAI path wakes on "Retro Bot" or a face tap: a short beep, an upper-left icon, and no spoken hello.
+1. **Firmware** on the robot (M5Stack CoreS3 with a Stack-chan base). On its own it talks to OpenAI Realtime, Gemini Live, or xAI speech with your API key. The xAI path stays idle until a face tap or a short press of the power button: a short beep, an upper-left icon, and no spoken hello.
 2. **Gateway** on your computer ([gateway/](../gateway/README.md)). The robot sends its microphone audio to the gateway instead; the gateway runs Gemini Live with its own "Hi Grok" keyword and exposes an MCP server for Claude and other MCP clients.
 3. **Grok Bot hand-off**. The gateway can pass tasks to an agent in the Grok Bot app through a small local forwarding service, and read the agent's replies aloud through the robot.
 

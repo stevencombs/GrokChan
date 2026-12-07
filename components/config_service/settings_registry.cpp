@@ -95,7 +95,15 @@ const std::array<SettingDescriptor, kSettingCount> kTable = {{
     num_row("operation-mode", "op_mode",    ValueType::U8, ApplyKind::Staged,
             static_cast<std::uint32_t>(OperationMode::EspNowRemote), false,
             [](const DeviceConfig& c) -> std::uint32_t { return static_cast<std::uint32_t>(c.operation_mode); },
-            [](DeviceConfig& c, std::uint32_t v) { c.operation_mode = static_cast<OperationMode>(v); }),
+            [](DeviceConfig& c, std::uint32_t v) {
+                auto mode = static_cast<OperationMode>(v);
+                // AsrLocal was the on-device wake word. A write of that value
+                // is stored as Conversation so it cannot come back.
+                if (mode == OperationMode::AsrLocal) {
+                    mode = OperationMode::Conversation;
+                }
+                c.operation_mode = mode;
+            }),
     num_row("audio-output",   "audio_out",  ValueType::U8, ApplyKind::Staged,
             static_cast<std::uint32_t>(AudioOutput::ModuleAudio), false,
             [](const DeviceConfig& c) -> std::uint32_t { return static_cast<std::uint32_t>(c.audio_output); },

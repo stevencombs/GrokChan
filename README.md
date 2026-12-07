@@ -25,7 +25,7 @@ Groki Bot is an open-source desktop robot (M5Stack CoreS3 with a Stack-chan base
    cd gateway && uv sync --all-extras
    ```
 3. Switch to Grok voice: Gemini is the default backend, so set `STACKCHAN_VOICE_BACKEND=gbot` and your agent name and ID in `gateway/.env`, keep the Grok Bot desktop app signed in, run the login helper in a second terminal, start the gateway, and point the robot at the gateway in the BLE settings page.
-4. Wake the robot and talk: say "Retro Bot" or tap the face. A short beep and the red dot on the bezel mean it is listening; then ask it something. Hold the top of the head for 3 seconds for a happy dance. The optional desktop gateway still uses its own keyword ("Hi Grok", unless you change it). For environment variables, login bridge commands, and troubleshooting, see [Configure Grok Bot native voice](docs/quick-start.md#configure-grok-bot-native-voice).
+4. Wake the robot and talk: tap the face or short-press the power button. A short beep and the red dot on the bezel mean it is listening; then ask it something. Hold the top of the head for 3 seconds for a happy dance. The optional desktop gateway still uses its own keyword ("Hi Grok", unless you change it). For environment variables, login bridge commands, and troubleshooting, see [Configure Grok Bot native voice](docs/quick-start.md#configure-grok-bot-native-voice).
 
 For an agent named `assistant`, set `STACKCHAN_TOOL_BOT=assistant` in the gateway's `.env` and follow the gateway setup for the remaining settings.
 

@@ -70,9 +70,6 @@ constexpr OperationMode kSelectableModes[] = {
     OperationMode::MicLipSync,
     OperationMode::JttsRandom,
     OperationMode::Conversation,
-#if defined(CONFIG_STACKCHAN_ASR_ENABLED)
-    OperationMode::AsrLocal,
-#endif
 #if defined(CONFIG_STACKCHAN_ESPNOW_REMOTE_ENABLED)
     OperationMode::EspNowRemote,
 #endif

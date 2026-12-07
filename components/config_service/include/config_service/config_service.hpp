@@ -39,7 +39,7 @@ enum class OperationMode : std::uint8_t {
     MicLipSync   = 0,
     JttsRandom   = 1,
     Conversation = 2,
-    AsrLocal     = 3,  // On-device speech (esp-sr WakeNet). cores3 with the built-in mic only.
+    AsrLocal     = 3,  // Retired on-device wake word. Kept so a stored value can be erased; never selected.
     EspNowRemote = 4,  // ESP-NOW remote compatible with official M5Stack Stack-chan (drives the head).
                        // Wi-Fi stays on a fixed channel with no AP, so httpd and conversation do not start.
                        // Shown only when CONFIG_STACKCHAN_ESPNOW_REMOTE_ENABLED.
@@ -48,7 +48,7 @@ enum class OperationMode : std::uint8_t {
 // Single source of truth for OperationMode labels and selection. The on-device
 // settings UI (device_ui), the Atom status overlay (atom_status), and every
 // other screen share the label strings, the selectable count, and the tap
-// order. AsrLocal is in the cycle only when CONFIG_STACKCHAN_ASR_ENABLED.
+// order. AsrLocal is never in the cycle.
 const char*   operation_mode_label(OperationMode m);  // long label for the settings UI
 const char*   operation_mode_short(OperationMode m);  // short label for the status display
 std::uint8_t  operation_mode_count();                 // number of selectable modes (3 or 4)

@@ -1,0 +1,86 @@
+// SPDX-FileCopyrightText: 2026 Joseph Zhou
+// SPDX-License-Identifier: BSL-1.0
+
+#include <cstdint>
+#include <cstdio>
+
+#include "conversation/session_policy.hpp"
+
+namespace {
+
+int g_failures = 0;
+int g_checks = 0;
+
+void report(bool ok, const char* expr, int line) {
+    ++g_checks;
+    if (!ok) {
+        ++g_failures;
+        std::fprintf(stderr, "[FAIL] line %d  CHECK(%s)\n", line, expr);
+    }
+}
+
+#define CHECK(cond) report((cond), #cond, __LINE__)
+
+using stackchan::conversation::SessionCause;
+using stackchan::conversation::XaiSession;
+using stackchan::conversation::kIdleHangupMs;
+using stackchan::conversation::kSessionCapMs;
+using stackchan::conversation::may_open_xai_session;
+using stackchan::conversation::may_stream_mic_to_xai;
+using stackchan::conversation::open_xai_session;
+using stackchan::conversation::session_after_boot;
+using stackchan::conversation::session_hard_cap;
+using stackchan::conversation::session_idle_hangup;
+
+void test_boot_is_closed() {
+    const XaiSession boot = session_after_boot();
+    CHECK(!boot.open);
+    CHECK(boot.cause == SessionCause::None);
+    CHECK(!may_stream_mic_to_xai(boot));
+    CHECK(!may_open_xai_session(SessionCause::None));
+    CHECK(!session_idle_hangup(boot, kIdleHangupMs + 1, true));
+    CHECK(!session_hard_cap(boot, kSessionCapMs + 1));
+}
+
+void test_only_tap_or_say_opens() {
+    CHECK(may_open_xai_session(SessionCause::Tap));
+    CHECK(may_open_xai_session(SessionCause::McpSay));
+    const XaiSession refused = open_xai_session(SessionCause::None, 1000);
+    CHECK(!refused.open);
+    CHECK(!may_stream_mic_to_xai(refused));
+
+    const XaiSession tap = open_xai_session(SessionCause::Tap, 1000);
+    CHECK(tap.open);
+    CHECK(may_stream_mic_to_xai(tap));
+    const XaiSession say = open_xai_session(SessionCause::McpSay, 1000);
+    CHECK(say.open);
+    CHECK(may_stream_mic_to_xai(say));
+
+    XaiSession open_but_unowned = tap;
+    open_but_unowned.cause = SessionCause::None;
+    CHECK(!may_stream_mic_to_xai(open_but_unowned));
+}
+
+void test_hangup() {
+    constexpr std::uint32_t kStart = 1000;
+    XaiSession session = open_xai_session(SessionCause::Tap, kStart);
+    CHECK(!session_idle_hangup(session, kStart + kIdleHangupMs - 1, true));
+    CHECK(session_idle_hangup(session, kStart + kIdleHangupMs, true));
+    CHECK(!session_idle_hangup(session, kStart + kIdleHangupMs + 5000, false));
+    CHECK(!session_hard_cap(session, kStart + kSessionCapMs - 1));
+    CHECK(session_hard_cap(session, kStart + kSessionCapMs));
+}
+
+} // namespace
+
+int main() {
+    test_boot_is_closed();
+    test_only_tap_or_say_opens();
+    test_hangup();
+    if (g_failures != 0) {
+        std::fprintf(stderr, "session_policy: %d/%d checks FAILED\n", g_failures, g_checks);
+        return 1;
+    }
+    std::printf("session_policy: %d checks passed\n", g_checks);
+    return 0;
+}

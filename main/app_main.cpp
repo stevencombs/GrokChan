@@ -292,11 +292,9 @@ extern "C" void app_main()
     for (;;) vTaskDelay(pdMS_TO_TICKS(1000));
 #endif
 
-#if defined(CONFIG_STACKCHAN_ASR_ENABLED)
-    const bool asr_mode = (cfg.operation_mode == stackchan::config::OperationMode::AsrLocal);
-#else
+    // The on-device wake word is gone. A stored AsrLocal value is rewritten
+    // to Conversation in store::load, and the WakeNet probe does not start.
     const bool asr_mode = false;
-#endif
 
     // ESP-NOW remote receive: Wi-Fi stays on a fixed channel with no AP, so
     // httpd, conversation, wifi_audio, and the STA-wait tasks do not start.
@@ -555,19 +553,12 @@ extern "C" void app_main()
         cfg.jtts_idle_enabled = false;
         break;
     case stackchan::config::OperationMode::AsrLocal:
-#if defined(CONFIG_STACKCHAN_ASR_ENABLED)
-        // On-device speech (ASR): the mic belongs to ASR, so conversation and babble stay off.
-        cfg.openai_enabled = false;
-        cfg.jtts_idle_enabled = false;
-#else
-        // Stored by an older build that offered the Japanese WakeNet probe.
-        // That mode is not in this firmware, and leaving it selected disables
-        // conversation. store::load() already rewrites it; this is the backup.
-        ESP_LOGW(kTag, "operation_mode AsrLocal is not in this build — using Conversation");
+        // store::load() already erases a stored wake-word mode. This is the
+        // backup if that value is still in the config object.
+        ESP_LOGW(kTag, "operation_mode AsrLocal is ignored — using Conversation");
         cfg.operation_mode = stackchan::config::OperationMode::Conversation;
         cfg.openai_enabled = true;
         cfg.jtts_idle_enabled = false;
-#endif
         break;
     case stackchan::config::OperationMode::EspNowRemote:
         // ESP-NOW remote: received poses drive the head. Conversation and babble

@@ -371,11 +371,13 @@ public:
     // interrupt now that voice input is paused for the whole assistant turn.
     std::atomic<bool> barge_in_request{false};
 
-    // Set by the LCD touch handler when a tap on the face (not a corner
-    // control, and not while the settings UI is open) should wake the
-    // assistant. The conversation task consumes it and, on backends that
-    // support it, asks the model to greet and listen.
+    // Set by a face tap (not a corner control, and not while the settings UI
+    // is open) or by a short press of the CoreS3 power button. The
+    // conversation task consumes it: the first one opens the xAI session,
+    // the next one ends it. wake_from_power is set only for the power key
+    // so the log can name the source; a face tap clears it.
     std::atomic<bool> screen_wake_request{false};
+    std::atomic<bool> wake_from_power{false};
 
     // --- Balloon (mutex + completion callback; render_task consumes) -------
 

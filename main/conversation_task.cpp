@@ -37,6 +37,7 @@
 #include "conversation/openai_realtime_client.hpp"
 #include "conversation/retrobot_persona.hpp"
 #include "conversation/scripted_say.hpp"
+#include "conversation/session_policy.hpp"
 #include "conversation/wake_phrase.hpp"
 #include "conversation/xai_realtime_client.hpp"
 #include "wifi_config_service/mcp_events.hpp"
@@ -104,10 +105,8 @@ constexpr std::uint32_t kThinkingFaceMs = 12000;
 constexpr std::uint32_t kSpeakingTimeoutMs = 30000;
 constexpr std::uint32_t kReconnectBackoffBaseMs = 500;
 constexpr std::uint32_t kReconnectBackoffCapMs = 30u * 1000u;
-// Close an xAI session after this long with no user speech and no assistant
-// audio. A hard cap ends it even if the room stays noisy.
-constexpr std::uint32_t kIdleHangupMs = 30000;
-constexpr std::uint32_t kSessionCapMs = 5u * 60u * 1000u;
+using stackchan::conversation::kIdleHangupMs;
+using stackchan::conversation::kSessionCapMs;
 
 // Local half-duplex state machine. Distinct from conv::ConversationState
 // (which tracks the protocol) because we hold "Speaking" until the speaker
@@ -428,7 +427,7 @@ private:
             " Always speak English. Never speak Chinese or Japanese. "
             "Speak the answer yourself. A tool call does not replace speaking. "
             "Use web search only when they ask for news, weather, or a fact you do not know. "
-            "The user already tapped your screen or asked you to speak, so answer them. "
+            "The user already tapped your screen, pressed the power button, or asked you to speak, so answer them. "
             "Do not introduce yourself. Never say your name unless they ask who you are. "
             "A screen tap is not a question. Wait for what they want, then answer. "
             "Keep talking with them until they go quiet or tap the screen again. "
@@ -771,6 +770,7 @@ private:
         assistant_text_.clear();
         user_speaking_ = false;
         session_open_ = false;
+        session_cause_ = conv::SessionCause::None;
         state_.conv.active.store(false, std::memory_order_relaxed);
         clear_awake();
         set_local(Local::Idle);
@@ -797,13 +797,16 @@ private:
         awake_until_ms_ = now + kSessionCapMs;
         state_.conv.awake_until_ms.store(awake_until_ms_, std::memory_order_relaxed);
         session_open_ = true;
+        session_cause_ = chirp ? conv::SessionCause::Tap : conv::SessionCause::McpSay;
         hanging_up_ = false;
         session_started_ms_ = now;
         last_activity_ms_ = now;
         error_until_ms_ = 0;
         consecutive_recover_failures_ = 0;
         set_local(Local::Init);
-        ESP_LOGI(kTag, "opening xAI session (%s)", chirp ? "screen tap" : "mcp say");
+        const bool from_power = chirp && state_.wake_from_power.exchange(false, std::memory_order_relaxed);
+        const char* why = from_power ? "power button" : (chirp ? "screen tap" : "mcp say");
+        ESP_LOGI(kTag, "opening xAI session (%s)", why);
         if (!connect()) {
             wifi_config::netdiag_ensure();
             end_session(/*refused=*/false, /*error_face=*/true);
@@ -818,20 +821,22 @@ private:
             return;
         }
         const std::uint32_t now = now_ms();
-        if (session_started_ms_ != 0 && now - session_started_ms_ >= kSessionCapMs) {
+        const conv::XaiSession session{session_open_, session_cause_, session_started_ms_, last_activity_ms_};
+        if (conv::session_hard_cap(session, now)) {
             ESP_LOGI(kTag, "session cap (%u ms) — hanging up", static_cast<unsigned>(kSessionCapMs));
             end_session(false, false);
             return;
         }
         const bool quiet = local_ == Local::Listening && !user_speaking_ && !scripted_inflight_;
-        if (quiet && last_activity_ms_ != 0 && now - last_activity_ms_ >= kIdleHangupMs) {
+        if (conv::session_idle_hangup(session, now, quiet)) {
             ESP_LOGI(kTag, "idle %u ms — hanging up", static_cast<unsigned>(kIdleHangupMs));
             end_session(false, false);
         }
     }
 
-    // First face tap starts a session. The next tap ends it. Taps that
-    // arrive before the session is up stay latched.
+    // A face tap or a short press of the power button starts a session.
+    // The next one ends it. Presses that arrive before the session is up
+    // stay latched.
     void maybe_screen_wake() {
         if (!state_.screen_wake_request.load(std::memory_order_relaxed)) {
             screen_tap_noted_ = false;
@@ -1061,10 +1066,9 @@ private:
                 enter_listening();
                 break;
             }
-            // Asleep turns are buffered until the transcript shows the wake
-            // phrase. Keep uploading audio so the rest of "retro bot" still
-            // reaches the server while that transcript is in flight.
-            if (hold_for_wake_) {
+            // Non-xAI backends still buffer an asleep turn. xAI never holds
+            // for a wake phrase: the mic only streams after a tap or /mcp/say.
+            if (hold_for_wake_ && !on_demand()) {
                 const std::uint32_t now = now_ms();
                 const std::uint32_t hold_age = now - thinking_since_ms_;
                 const bool have_fragment = !wake_fragment_.empty() && wake_fragment_ms_ != 0;
@@ -1199,6 +1203,13 @@ private:
     // Double-buffered mic streaming. M5.Mic keeps a 2-deep queue; when one
     // slot frees, push that chunk upstream and re-queue it.
     void service_mic() {
+        if (on_demand()) {
+            const conv::XaiSession gate{session_open_, session_cause_, session_started_ms_, last_activity_ms_};
+            if (!conv::may_stream_mic_to_xai(gate)) {
+                vTaskDelay(pdMS_TO_TICKS(20));
+                return;
+            }
+        }
         if (M5.Mic.isRecording() < 2) {
             const auto& buf = mic_buf_[mic_read_];
             (void)client_->push_audio(std::span<const std::int16_t>{buf.data(), buf.size()});
@@ -1445,9 +1456,9 @@ private:
                 set_local(Local::Thinking);
                 thinking_since_ms_ = now_ms();
                 thinking_face_released_ = false;
-                // Already awake: play the reply as it arrives. Otherwise hold
-                // it until the transcript contains the wake phrase.
-                hold_for_wake_ = !session_awake();
+                // xAI has no wake phrase. Other backends still hold an asleep
+                // turn until the transcript is accepted.
+                hold_for_wake_ = on_demand() ? false : !session_awake();
             }
             break;
 
@@ -1456,6 +1467,12 @@ private:
                 break;
             ESP_LOGI(kTag, "user: %s", ev.text.c_str());
             state_.note_face_activity();
+            if (on_demand()) {
+                // Speech inside an open session resets the idle hangup. It
+                // cannot open a session, extend the cap, or start the mic.
+                touch_activity();
+                break;
+            }
             {
                 const std::uint32_t now = now_ms();
                 const std::uint32_t fragment_age = (wake_fragment_.empty() || wake_fragment_ms_ == 0)
@@ -1547,7 +1564,7 @@ private:
                 set_local(Local::Thinking);
                 thinking_since_ms_ = now_ms();
                 thinking_face_released_ = false;
-                if (!session_awake() && !scripted_inflight_)
+                if (!on_demand() && !session_awake() && !scripted_inflight_)
                     hold_for_wake_ = true;
             }
             // Ignore late chunks for a turn we already abandoned (barge-in).
@@ -1987,6 +2004,7 @@ private:
     // still required. Sliding window, extended by each accepted turn.
     std::uint32_t awake_until_ms_{0};
     bool session_open_{false};
+    conv::SessionCause session_cause_{conv::SessionCause::None};
     bool hanging_up_{false};
     std::uint32_t session_started_ms_{0};
     std::uint32_t last_activity_ms_{0};

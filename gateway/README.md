@@ -12,8 +12,8 @@ the firmware and Grok Bot is described in
   microphone and speaker.
 - **"Hi Grok" wake word**, detected on your computer, so the gateway only
   forwards microphone audio to the selected voice backend after you call the robot.
-  The robot's own xAI speech path wakes on "Retro Bot" or a face tap; this
-  keyword is only the computer-side gate.
+  The robot's own xAI speech path opens on a face tap or a short press of the
+  power button; this keyword is only the computer-side gate.
 - **An MCP server** so Claude Code, Claude Desktop, or any other MCP client
   can make the robot speak and read its status.
 - **Face tracking** on a Mac with a camera: the robot turns its head to
