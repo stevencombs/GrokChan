@@ -61,4 +61,29 @@ inline bool session_hard_cap(const XaiSession& session, std::uint32_t now_ms) no
     return now_ms - session.started_ms >= kSessionCapMs;
 }
 
+// A transport error or a dead turn on xAI ends the session. It must not
+// enter the reconnect loop.
+enum class XaiFailureAction : std::uint8_t { EndSession, ReconnectLoop };
+
+inline XaiFailureAction xai_failure_action() noexcept {
+    return XaiFailureAction::EndSession;
+}
+
+inline bool provider_may_retry_connect(bool xai) noexcept {
+    return !xai;
+}
+
+// /mcp/say hangs up once the response is done and the speaker has drained.
+// A tap session stays open and uses the idle window.
+inline bool hangup_when_say_playback_done(SessionCause cause, bool response_done,
+                                          bool playback_drained) noexcept {
+    return cause == SessionCause::McpSay && response_done && playback_drained;
+}
+
+// No firmware provider has a wake phrase. This stays false so a setting
+// cannot turn one back on.
+inline bool wake_word_enabled() noexcept {
+    return false;
+}
+
 } // namespace stackchan::conversation

@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -38,7 +39,6 @@
 #include "conversation/retrobot_persona.hpp"
 #include "conversation/scripted_say.hpp"
 #include "conversation/session_policy.hpp"
-#include "conversation/wake_phrase.hpp"
 #include "conversation/xai_realtime_client.hpp"
 #include "wifi_config_service/mcp_events.hpp"
 #include "conversation/xiaozhi_client.hpp"
@@ -543,6 +543,11 @@ private:
     }
 
     bool connect_with_retries(const char* context, bool allow_audio_abort) {
+        if (!conv::provider_may_retry_connect(provider_ == config::Provider::Xai)) {
+            ESP_LOGE(kTag, "refusing connect_with_retries for xAI (%s)", context);
+            assert(provider_ != config::Provider::Xai && "xAI must not reconnect in a loop");
+            return false;
+        }
         unsigned failed_starts = 0;
         for (;;) {
             if (allow_audio_abort && state_.audio_stream_active.load(std::memory_order_acquire)) {
@@ -576,6 +581,17 @@ private:
     // exponential backoff counter bump, but still go through the standard
     // reconnect flow (teardown old client + dma settle + connect).
     void recover_after_error(bool from_failure = true) {
+        if (provider_ == config::Provider::Xai) {
+            // Includes the dead-thinking path. xAI returns to Idle. The
+            // reconnect loop below is unreachable for this provider.
+            ESP_LOGW(kTag, "xAI recover_after_error ends the session (no reconnect loop)");
+            if (conv::xai_failure_action() != conv::XaiFailureAction::EndSession) {
+                ESP_LOGE(kTag, "xAI failure action is not EndSession");
+                assert(false && "xAI must end the session instead of reconnecting");
+            }
+            end_session(/*refused=*/false, /*error_face=*/from_failure);
+            return;
+        }
         complete_scripted_say(local_ == Local::Speaking || !assistant_pcm_.empty());
         if (from_failure) {
             ++consecutive_recover_failures_;
@@ -684,9 +700,8 @@ private:
         case Local::Listening:
             // Session-ready standby is NOT the listening face: mapping it to
             // VoiceState::Listening would pin the face forever and make idle
-            // decay unreachable. The listening face comes from real listening
-            // moments instead — the wake-word overlay (asr_probe) and the
-            // SpeechStarted event below; standby stays Idle so decay can run.
+            // decay unreachable. The listening face comes from SpeechStarted;
+            // standby stays Idle so decay can run.
             vs = VoiceState::Idle;
             break;
         case Local::Thinking:
@@ -771,6 +786,8 @@ private:
         user_speaking_ = false;
         session_open_ = false;
         session_cause_ = conv::SessionCause::None;
+        say_response_done_ = false;
+        say_playback_done_ = false;
         state_.conv.active.store(false, std::memory_order_relaxed);
         clear_awake();
         set_local(Local::Idle);
@@ -798,6 +815,8 @@ private:
         state_.conv.awake_until_ms.store(awake_until_ms_, std::memory_order_relaxed);
         session_open_ = true;
         session_cause_ = chirp ? conv::SessionCause::Tap : conv::SessionCause::McpSay;
+        say_response_done_ = false;
+        say_playback_done_ = false;
         hanging_up_ = false;
         session_started_ms_ = now;
         last_activity_ms_ = now;
@@ -912,9 +931,6 @@ private:
         discard_reply_ = true;
         drop_reply_until_ms_ = now_ms() + 2000;
         clear_awake();
-        hold_for_wake_ = false;
-        wake_fragment_.clear();
-        wake_fragment_ms_ = 0;
         M5.Speaker.stop();
         (void)client_->cancel_response();
         assistant_pcm_.clear();
@@ -974,7 +990,8 @@ private:
             vTaskDelay(kI2sSettle);
         }
         user_speaking_ = false;
-        hold_for_wake_ = false;
+        say_response_done_ = false;
+        say_playback_done_ = false;
         const auto sent = xai_->speak_verbatim(job.text);
         if (!sent) {
             ESP_LOGW(kTag, "scripted say send failed speaker=%s chars=%u", label.c_str(),
@@ -995,7 +1012,6 @@ private:
         audio_complete_ = false;
         assistant_text_.clear();
         discard_reply_ = false;
-        hold_for_wake_ = false;
         set_local(Local::Thinking);
         thinking_since_ms_ = now_ms();
         thinking_face_released_ = false;
@@ -1062,31 +1078,15 @@ private:
             if (scripted_inflight_ && assistant_pcm_.empty() && now_ms() - thinking_since_ms_ > 15000) {
                 ESP_LOGW(kTag, "scripted say timed out waiting for audio");
                 (void)client_->cancel_response();
+                const bool mcp_say = session_cause_ == conv::SessionCause::McpSay;
                 complete_scripted_say(false);
-                enter_listening();
-                break;
-            }
-            // Non-xAI backends still buffer an asleep turn. xAI never holds
-            // for a wake phrase: the mic only streams after a tap or /mcp/say.
-            if (hold_for_wake_ && !on_demand()) {
-                const std::uint32_t now = now_ms();
-                const std::uint32_t hold_age = now - thinking_since_ms_;
-                const bool have_fragment = !wake_fragment_.empty() && wake_fragment_ms_ != 0;
-                const std::uint32_t fragment_age = have_fragment ? (now - wake_fragment_ms_) : 0;
-                const bool pending = have_fragment && conv::pending_wake_fragment(wake_fragment_);
-                const bool waiting = conv::wake_fragment_hold_open(pending, fragment_age, conv::kWakeFragmentMs,
-                                                                   hold_age, conv::kWakeHoldMs);
-                // No transcript yet: wait out the hold window (transcription lags
-                // the audio). A partial fragment also ends once its own window
-                // closes and the second word never arrived.
-                const bool timed_out =
-                    hold_age > conv::kWakeHoldMs || (pending && fragment_age > conv::kWakeFragmentMs);
-                if (timed_out && !waiting) {
-                    ESP_LOGI(kTag, "no wake phrase — staying quiet");
-                    reject_unwoken_turn();
-                    break;
+                if (mcp_say) {
+                    ESP_LOGW(kTag, "mcp say timed out — hanging up");
+                    end_session(false, false);
+                } else {
+                    enter_listening();
                 }
-                service_mic();
+                break;
             }
             if (!thinking_face_released_ && now_ms() - thinking_since_ms_ > kThinkingFaceMs) {
                 thinking_face_released_ = true;
@@ -1100,7 +1100,11 @@ private:
                 // only a dead session recovers here — transport errors also
                 // recover through their own event paths.
                 if (!state_.conv.active.load(std::memory_order_relaxed)) {
-                    ESP_LOGW(kTag, "thinking with dead session → recover");
+                    if (provider_ == config::Provider::Xai) {
+                        ESP_LOGW(kTag, "thinking with dead xAI session → idle (no reconnect)");
+                    } else {
+                        ESP_LOGW(kTag, "thinking with dead session → recover");
+                    }
                     recover_after_error(/*from_failure=*/true);
                 } else {
                     ESP_LOGW(kTag, "thinking > %u ms, request still in flight — keep waiting",
@@ -1245,9 +1249,6 @@ private:
         assistant_pcm_.reserve(speaker_sample_rate_ * 20); // ~20 s headroom
         assistant_text_.clear();
         audio_complete_ = false;
-        hold_for_wake_ = false;
-        wake_fragment_.clear();
-        wake_fragment_ms_ = 0;
         // Drop any barge-in tap that arrived during the just-finished turn so it
         // can't immediately re-trigger now that we're listening again.
         state_.barge_in_request.store(false, std::memory_order_relaxed);
@@ -1331,12 +1332,23 @@ private:
         state_.led.speak_color.store(0, std::memory_order_relaxed);
         voice_env_.reset(now_ms());
         log_playback_metrics();
-        // The reply ended. The conversation stays open until the next
-        // screen tap, or until this idle window runs out.
+        // A tap session stays open for the idle window. An /mcp/say session
+        // hangs up once this playback has drained and response.done arrived.
+        const bool mcp_playback =
+            on_demand() && session_cause_ == conv::SessionCause::McpSay && scripted_inflight_;
         if (awake_until_ms_ != 0)
             mark_awake();
         touch_activity();
         complete_scripted_say(true);
+        if (mcp_playback) {
+            say_playback_done_ = true;
+            if (conv::hangup_when_say_playback_done(conv::SessionCause::McpSay, say_response_done_, true)) {
+                ESP_LOGI(kTag, "mcp say playback drained — hanging up");
+                end_session(false, false);
+                return;
+            }
+            ESP_LOGI(kTag, "mcp say playback drained; waiting for response.done");
+        }
         enter_listening();
     }
 
@@ -1456,9 +1468,6 @@ private:
                 set_local(Local::Thinking);
                 thinking_since_ms_ = now_ms();
                 thinking_face_released_ = false;
-                // xAI has no wake phrase. Other backends still hold an asleep
-                // turn until the transcript is accepted.
-                hold_for_wake_ = on_demand() ? false : !session_awake();
             }
             break;
 
@@ -1467,72 +1476,12 @@ private:
                 break;
             ESP_LOGI(kTag, "user: %s", ev.text.c_str());
             state_.note_face_activity();
-            if (on_demand()) {
-                // Speech inside an open session resets the idle hangup. It
-                // cannot open a session, extend the cap, or start the mic.
-                touch_activity();
-                break;
-            }
-            {
-                const std::uint32_t now = now_ms();
-                const std::uint32_t fragment_age = (wake_fragment_.empty() || wake_fragment_ms_ == 0)
-                                                       ? (conv::kWakeFragmentMs + 1)
-                                                       : (now - wake_fragment_ms_);
-                const std::uint32_t hold_age = thinking_since_ms_ == 0 ? 0 : now - thinking_since_ms_;
-                if (conv::accept_wake_transcript(wake_fragment_, fragment_age, conv::kWakeFragmentMs, ev.text)) {
-                    const std::string heard = wake_fragment_.empty() || conv::wake_phrase(ev.text)
-                                                  ? ev.text
-                                                  : (wake_fragment_ + " " + ev.text);
-                    const bool wake_only = conv::wake_phrase_only(heard);
-                    ESP_LOGI(kTag, "wake phrase heard%s", wake_only ? " (no question)" : "");
-                    wake_fragment_.clear();
-                    wake_fragment_ms_ = 0;
-                    // The chirp is local. It does not wait for the session to
-                    // be Listening, and a second copy of the same transcript
-                    // inside the cooldown does not chirp again.
-                    mark_awake();
-                    const bool mic_stopped = play_wake_beep();
-                    if (wake_only) {
-                        // The model answers the bare wake with a hello. Drop
-                        // that audio. The beep is the acknowledgement.
-                        arm_drop_reply();
-                        if (mic_stopped || local_ != Local::Listening) {
-                            enter_listening();
-                        }
-                        break;
-                    }
-                    // mic_stopped: start_speaking plays the reply with the
-                    // mic already ended. The beep is not in the uplink.
-                    (void)mic_stopped;
-                    release_wake_hold();
-                } else if (session_awake()) {
-                    mark_awake();
-                } else if (conv::pending_wake_fragment(ev.text)) {
-                    // "retro" and "bot" often arrive as two transcripts. Keep
-                    // the first half so the next one can complete it.
-                    wake_fragment_.assign(ev.text);
-                    wake_fragment_ms_ = now;
-                } else if (!conv::wake_fragment_hold_open(
-                               !wake_fragment_.empty() && conv::pending_wake_fragment(wake_fragment_), fragment_age,
-                               conv::kWakeFragmentMs, hold_age, conv::kWakeHoldMs)) {
-                    wake_fragment_.clear();
-                    wake_fragment_ms_ = 0;
-                }
-                if (hold_for_wake_) {
-                    const std::uint32_t frag_age = (wake_fragment_.empty() || wake_fragment_ms_ == 0)
-                                                       ? (conv::kWakeFragmentMs + 1)
-                                                       : (now_ms() - wake_fragment_ms_);
-                    const bool pending = !wake_fragment_.empty() && conv::pending_wake_fragment(wake_fragment_);
-                    if (session_awake()) {
-                        release_wake_hold();
-                    } else if (conv::wake_fragment_hold_open(pending, frag_age, conv::kWakeFragmentMs, hold_age,
-                                                             conv::kWakeHoldMs)) {
-                        ESP_LOGI(kTag, "partial wake fragment still open — not rejecting this turn");
-                    } else {
-                        ESP_LOGI(kTag, "ignoring speech without wake phrase");
-                        reject_unwoken_turn();
-                    }
-                }
+            // Speech inside an open xAI session resets the idle hangup. It
+            // cannot open a session. Other providers slide an already-open
+            // awake window; a transcript never starts one.
+            touch_activity();
+            if (!on_demand() && session_awake()) {
+                mark_awake();
             }
             break;
 
@@ -1555,8 +1504,6 @@ private:
             touch_activity();
             if (discard_reply_ && !scripted_inflight_)
                 break;
-            if (scripted_inflight_)
-                hold_for_wake_ = false;
             // A reply can start before speech_stopped (screen tap, or the
             // server beginning audio while we are still marked Listening).
             // Accept those chunks, or the speaker stays silent.
@@ -1564,8 +1511,6 @@ private:
                 set_local(Local::Thinking);
                 thinking_since_ms_ = now_ms();
                 thinking_face_released_ = false;
-                if (!on_demand() && !session_awake() && !scripted_inflight_)
-                    hold_for_wake_ = true;
             }
             // Ignore late chunks for a turn we already abandoned (barge-in).
             if (ev.audio && (local_ == Local::Thinking || local_ == Local::Speaking)) {
@@ -1578,7 +1523,7 @@ private:
                 pending_chunks_.push_back({assistant_pcm_.size(), recv});
                 // Streaming: start playback as soon as the jitter buffer fills,
                 // rather than waiting for the whole reply.
-                if (!hold_for_wake_ && local_ == Local::Thinking && assistant_pcm_.size() >= jitter_buffer_samples_) {
+                if (local_ == Local::Thinking && assistant_pcm_.size() >= jitter_buffer_samples_) {
                     tool_pending_ = false;
                     start_speaking();
                 }
@@ -1598,7 +1543,7 @@ private:
             audio_complete_ = true;
             // Reply shorter than the jitter buffer — it never tripped the
             // streaming start, so begin playback now.
-            if (!hold_for_wake_ && local_ == Local::Thinking) {
+            if (local_ == Local::Thinking) {
                 tool_pending_ = false;
                 start_speaking();
             }
@@ -1620,9 +1565,13 @@ private:
                 ESP_LOGW(kTag, "scripted say ignored a tool call");
                 (void)client_->cancel_response();
                 if (local_ != Local::Speaking && assistant_pcm_.empty()) {
+                    const bool mcp_say = session_cause_ == conv::SessionCause::McpSay;
                     complete_scripted_say(false);
-                    if (local_ != Local::Listening)
+                    if (mcp_say) {
+                        end_session(false, false);
+                    } else if (local_ != Local::Listening) {
                         enter_listening();
+                    }
                 }
                 break;
             }
@@ -1632,6 +1581,10 @@ private:
             break;
 
         case conv::ConversationEventType::ResponseDone:
+            if (on_demand() && session_cause_ == conv::SessionCause::McpSay &&
+                (scripted_inflight_ || say_playback_done_)) {
+                say_response_done_ = true;
+            }
             if (discard_reply_ && !scripted_inflight_) {
                 discard_reply_ = false;
                 drop_reply_until_ms_ = 0;
@@ -1657,7 +1610,16 @@ private:
                 // Text-only or empty turn: nothing will switch us to Speaking.
                 if (scripted_inflight_)
                     complete_scripted_say(false);
+                if (conv::hangup_when_say_playback_done(session_cause_, say_response_done_, true)) {
+                    say_playback_done_ = true;
+                    ESP_LOGI(kTag, "mcp say ended with no audio — hanging up");
+                    end_session(false, false);
+                    break;
+                }
                 enter_listening();
+            } else if (conv::hangup_when_say_playback_done(session_cause_, say_response_done_, say_playback_done_)) {
+                ESP_LOGI(kTag, "mcp say response done after playback — hanging up");
+                end_session(false, false);
             }
             break;
 
@@ -1690,9 +1652,13 @@ private:
             } else {
                 ESP_LOGW(kTag, "server error (non-fatal): %s", ev.text.c_str());
                 if (scripted_inflight_ && local_ != Local::Speaking && assistant_pcm_.empty()) {
+                    const bool mcp_say = session_cause_ == conv::SessionCause::McpSay;
                     complete_scripted_say(false);
-                    if (local_ != Local::Listening)
+                    if (mcp_say) {
+                        end_session(false, false);
+                    } else if (local_ != Local::Listening) {
                         enter_listening();
+                    }
                 }
             }
             break;
@@ -2000,18 +1966,19 @@ private:
     std::uint32_t last_wake_beep_ms_{0};
     // One log per latched tap while the session cannot take it yet.
     bool screen_tap_noted_{false};
-    // Awake until this uptime. 0 means the wake phrase or a screen tap is
-    // still required. Sliding window, extended by each accepted turn.
+    // Awake until this uptime. 0 means a screen tap has not opened the
+    // window yet. Sliding window, extended by each accepted turn.
     std::uint32_t awake_until_ms_{0};
     bool session_open_{false};
     conv::SessionCause session_cause_{conv::SessionCause::None};
+    // /mcp/say hangs up only after both of these. A tap session ignores them.
+    bool say_response_done_{false};
+    bool say_playback_done_{false};
     bool hanging_up_{false};
     std::uint32_t session_started_ms_{0};
     std::uint32_t last_activity_ms_{0};
     std::uint32_t error_until_ms_{0};
-    // Reply audio is buffered, not played, until the transcript is accepted.
-    bool hold_for_wake_{false};
-    // Set when a tap ends the session, or when a bare wake must not be
+    // Set when a tap ends the session, or when a greeting must not be
     // spoken back. Cleared by response.done or drop_reply_until_ms_.
     bool discard_reply_{false};
     std::uint32_t drop_reply_until_ms_{0};
@@ -2028,8 +1995,6 @@ private:
     std::string scripted_text_;
 
     static constexpr std::uint32_t kAwakeWindowMs = 120000;
-    std::string wake_fragment_;
-    std::uint32_t wake_fragment_ms_{0};
 
     bool session_awake() const {
         return awake_until_ms_ != 0 && now_ms() < awake_until_ms_;
@@ -2056,7 +2021,6 @@ private:
         pending_chunks_.clear();
         audio_complete_ = false;
         assistant_text_.clear();
-        hold_for_wake_ = false;
     }
 
     void expire_drop_reply() {
@@ -2110,26 +2074,6 @@ private:
         return mic_on;
     }
 
-    void release_wake_hold() {
-        hold_for_wake_ = false;
-        if (local_ == Local::Thinking && !assistant_pcm_.empty()) {
-            tool_pending_ = false;
-            start_speaking();
-        }
-    }
-
-    void reject_unwoken_turn() {
-        hold_for_wake_ = false;
-        wake_fragment_.clear();
-        wake_fragment_ms_ = 0;
-        (void)client_->cancel_response();
-        assistant_pcm_.clear();
-        pending_chunks_.clear();
-        audio_complete_ = false;
-        assistant_text_.clear();
-        if (local_ != Local::Listening)
-            enter_listening();
-    }
     std::string xiaozhi_url_;
     std::string xiaozhi_token_;
     std::string system_prompt_;

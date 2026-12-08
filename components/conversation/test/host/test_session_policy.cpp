@@ -29,8 +29,13 @@ using stackchan::conversation::may_open_xai_session;
 using stackchan::conversation::may_stream_mic_to_xai;
 using stackchan::conversation::open_xai_session;
 using stackchan::conversation::session_after_boot;
+using stackchan::conversation::XaiFailureAction;
+using stackchan::conversation::hangup_when_say_playback_done;
+using stackchan::conversation::provider_may_retry_connect;
 using stackchan::conversation::session_hard_cap;
 using stackchan::conversation::session_idle_hangup;
+using stackchan::conversation::wake_word_enabled;
+using stackchan::conversation::xai_failure_action;
 
 void test_boot_is_closed() {
     const XaiSession boot = session_after_boot();
@@ -61,6 +66,30 @@ void test_only_tap_or_say_opens() {
     CHECK(!may_stream_mic_to_xai(open_but_unowned));
 }
 
+void test_xai_does_not_reconnect() {
+    CHECK(xai_failure_action() == XaiFailureAction::EndSession);
+    CHECK(xai_failure_action() != XaiFailureAction::ReconnectLoop);
+    CHECK(!provider_may_retry_connect(true));
+    CHECK(provider_may_retry_connect(false));
+}
+
+void test_mcp_say_hangs_up_when_playback_finishes() {
+    CHECK(!hangup_when_say_playback_done(SessionCause::McpSay, false, true));
+    CHECK(!hangup_when_say_playback_done(SessionCause::McpSay, true, false));
+    CHECK(hangup_when_say_playback_done(SessionCause::McpSay, true, true));
+    CHECK(!hangup_when_say_playback_done(SessionCause::Tap, true, true));
+    CHECK(!hangup_when_say_playback_done(SessionCause::None, true, true));
+
+    XaiSession tap = open_xai_session(SessionCause::Tap, 1000);
+    CHECK(!session_idle_hangup(tap, 1000 + 1000, true));
+    CHECK(session_idle_hangup(tap, 1000 + kIdleHangupMs, true));
+}
+
+void test_no_wake_word() {
+    CHECK(!wake_word_enabled());
+    CHECK(!may_open_xai_session(SessionCause::None));
+}
+
 void test_hangup() {
     constexpr std::uint32_t kStart = 1000;
     XaiSession session = open_xai_session(SessionCause::Tap, kStart);
@@ -76,6 +105,9 @@ void test_hangup() {
 int main() {
     test_boot_is_closed();
     test_only_tap_or_say_opens();
+    test_xai_does_not_reconnect();
+    test_mcp_say_hangs_up_when_playback_finishes();
+    test_no_wake_word();
     test_hangup();
     if (g_failures != 0) {
         std::fprintf(stderr, "session_policy: %d/%d checks FAILED\n", g_failures, g_checks);

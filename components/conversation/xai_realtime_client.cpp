@@ -551,9 +551,8 @@ public:
 
     tl::expected<void, ConversationError> push_audio(std::span<const std::int16_t> pcm) {
         const auto st = state_.load(std::memory_order_relaxed);
-        // Thinking still accepts audio. The wake phrase is often the next
-        // thing the user says while the previous noise turn is open, and
-        // dropping those samples was why "retro bot" only sometimes landed.
+        // Thinking still accepts audio so a follow-up that starts while the
+        // previous turn is open is not dropped.
         if (st != ConversationState::Listening && st != ConversationState::Thinking) {
             ESP_LOGD(kTag, "push_audio dropped (state != Listening)");
             return {};
@@ -1056,14 +1055,14 @@ private:
         }
 
         cJSON* reasoning = cJSON_AddObjectToObject(session, "reasoning");
-        // "none" so a tap or wake phrase is spoken immediately. "high" waits
-        // on a reasoning pass and the robot sounds silent.
+        // "none" so a tap is answered immediately. "high" waits on a
+        // reasoning pass and the robot sounds silent.
         cJSON_AddStringToObject(reasoning, "effort", "none");
 
         cJSON* vad = cJSON_AddObjectToObject(session, "turn_detection");
         cJSON_AddStringToObject(vad, "type", "server_vad");
-        // Long enough that "retro" and "bot" stay one turn. The server
-        // default is 500 ms; 250 was cutting the phrase in half.
+        // 400 ms of silence ends the user's turn. The server default is
+        // 500 ms; 250 was cutting phrases in half.
         cJSON_AddNumberToObject(vad, "silence_duration_ms", 400);
 
         cJSON* audio = cJSON_AddObjectToObject(session, "audio");
