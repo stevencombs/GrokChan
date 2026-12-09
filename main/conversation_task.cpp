@@ -795,7 +795,7 @@ private:
             state_.face.expression.store(static_cast<int>(avatar::Expression::Doubt), std::memory_order_relaxed);
             state_.conv.status.store(ConvStatus::Error, std::memory_order_relaxed);
             error_until_ms_ = now_ms() + 4000;
-            ESP_LOGW(kTag, "xAI session stopped; waiting for the next tap");
+            ESP_LOGW(kTag, "couldn't speak; xAI session stopped, no reconnect");
         } else {
             error_until_ms_ = 0;
             ESP_LOGI(kTag, "xAI session closed");
@@ -1049,15 +1049,46 @@ private:
         stackchan::wifi_config::mcp_events::publish_say_done();
     }
 
+    // Local acknowledgement for an accepted /mcp/say. Chirp, a short gold
+    // flash, surprised, then the requested face (happy when none was named).
+    // No socket is opened here. The chirp waits until the speaker is free so
+    // it does not cut off a reply that is already playing.
+    void service_mcp_say_alert() {
+        if (state_.mcp_say_alert.exchange(false, std::memory_order_acq_rel)) {
+            say_alert_pending_ = true;
+            say_alert_face_ = state_.mcp_say_then_face.load(std::memory_order_relaxed);
+            say_alert_led_saved_ = state_.led.fx.load(std::memory_order_relaxed);
+            state_.led.fx.store(2, std::memory_order_relaxed); // DanceLed::Gold
+            state_.face.expression.store(static_cast<int>(avatar::Expression::Surprised), std::memory_order_relaxed);
+            state_.note_face_activity();
+            ESP_LOGI(kTag, "mcp say alert (local chirp, no xAI)");
+        }
+        if (!say_alert_pending_) {
+            return;
+        }
+        if (local_ == Local::Speaking || M5.Speaker.isPlaying() != 0) {
+            return;
+        }
+        (void)play_wake_beep();
+        state_.face.expression.store(static_cast<int>(say_alert_face_), std::memory_order_relaxed);
+        state_.note_face_activity();
+        state_.led.fx.store(say_alert_led_saved_, std::memory_order_relaxed);
+        say_alert_pending_ = false;
+    }
+
     void service_state() {
         expire_drop_reply();
         maybe_screen_wake();
+        service_mcp_say_alert();
         if (on_demand() && local_ == Local::Idle && error_until_ms_ != 0 && now_ms() >= error_until_ms_) {
             error_until_ms_ = 0;
             state_.conv.status.store(ConvStatus::Idle, std::memory_order_relaxed);
             state_.face.expression.store(static_cast<int>(avatar::Expression::Neutral), std::memory_order_relaxed);
         }
-        if (on_demand() && !session_open_ && local_ == Local::Idle && conv::scripted_say_pending()) {
+        // The local chirp finishes before the socket opens. A speaker that
+        // is still busy (a reply in progress) holds the connect for one loop.
+        if (on_demand() && !session_open_ && local_ == Local::Idle && conv::scripted_say_pending() &&
+            !say_alert_pending_) {
             begin_on_demand(false);
         }
         maybe_hangup();
@@ -1981,6 +2012,11 @@ private:
     // /mcp/say hangs up only after both of these. A tap session ignores them.
     bool say_response_done_{false};
     bool say_playback_done_{false};
+    // Local /mcp/say acknowledgement. The chirp runs on this task, never on
+    // the HTTP worker.
+    bool say_alert_pending_{false};
+    std::uint8_t say_alert_face_{1};
+    std::uint8_t say_alert_led_saved_{0};
     bool hanging_up_{false};
     std::uint32_t session_started_ms_{0};
     std::uint32_t last_activity_ms_{0};

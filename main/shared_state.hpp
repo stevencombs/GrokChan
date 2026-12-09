@@ -379,6 +379,13 @@ public:
     std::atomic<bool> screen_wake_request{false};
     std::atomic<bool> wake_from_power{false};
 
+    // Set by POST /mcp/say once the line is in the mailbox. The conversation
+    // task plays a local chirp, LED flash, and face change before it opens
+    // xAI. mcp_say_then_face is the expression after the surprised flash
+    // (Happy when the request did not name one).
+    std::atomic<bool> mcp_say_alert{false};
+    std::atomic<std::uint8_t> mcp_say_then_face{1};
+
     // --- Balloon (mutex + completion callback; render_task consumes) -------
 
     // Show `text` in the balloon.

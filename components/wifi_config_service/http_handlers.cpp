@@ -1564,32 +1564,47 @@ esp_err_t handle_mcp_say_post(httpd_req_t* req)
     McpSaySink sink = g_mcp_say_sink;
     xSemaphoreGive(g_mutex);
     if (!sink) return send_error(req, "503 Service Unavailable", "say sink not registered");
+    // The sink only validates and enqueues. It must return before any xAI
+    // connect. A client that has already gone away must not unwind the
+    // queued line or reset the chip; the send error is logged and ignored.
     const McpSayResult result = sink(McpSayRequest{text, expression, speaker});
+    esp_err_t sent = ESP_OK;
     switch (result.outcome) {
     case McpSayOutcome::Accepted:
-        return send_say_json(req, nullptr, R"({"ok":true,"engine":"xai","queued":false})");
     case McpSayOutcome::Queued:
-        return send_say_json(req, nullptr, R"({"ok":true,"engine":"xai","queued":true})");
+        sent = send_say_json(req, "202 Accepted", R"({"ok":true,"engine":"xai","queued":true})");
+        break;
     case McpSayOutcome::Jtts:
-        return send_say_json(req, nullptr, R"({"ok":true,"engine":"jtts","queued":false})");
+        sent = send_say_json(req, nullptr, R"({"ok":true,"engine":"jtts","queued":false})");
+        break;
     case McpSayOutcome::Busy:
-        return send_say_json(req, "409 Conflict", R"({"ok":false,"error":"busy"})");
+        sent = send_say_json(req, "409 Conflict", R"({"ok":false,"error":"busy"})");
+        break;
     case McpSayOutcome::Unavailable:
-        return send_say_json(req, "503 Service Unavailable",
+        sent = send_say_json(req, "503 Service Unavailable",
                              R"({"ok":false,"error":"voice session unavailable"})");
+        break;
     case McpSayOutcome::Refused: {
         const std::string body = std::string{R"({"ok":false,"error":"xai refused","handshake":)"} +
                                  conversation::xai_last_handshake_json() + "}";
-        return send_say_json(req, "402 Payment Required", body.c_str());
+        sent = send_say_json(req, "402 Payment Required", body.c_str());
+        break;
     }
     case McpSayOutcome::BadRequest: {
         const char* message = result.error != nullptr ? result.error : "bad request";
         char body[96];
         std::snprintf(body, sizeof(body), R"({"ok":false,"error":"%s"})", message);
-        return send_say_json(req, "400 Bad Request", body);
+        sent = send_say_json(req, "400 Bad Request", body);
+        break;
     }
+    default:
+        sent = send_say_json(req, "500 Internal Server Error", R"({"ok":false,"error":"say failed"})");
+        break;
     }
-    return send_say_json(req, "500 Internal Server Error", R"({"ok":false,"error":"say failed"})");
+    if (sent != ESP_OK) {
+        ESP_LOGW(kTag, "mcp say response not delivered (client closed)");
+    }
+    return ESP_OK;
 }
 
 esp_err_t handle_mcp_expression_post(httpd_req_t* req)

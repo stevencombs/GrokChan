@@ -12,7 +12,7 @@ Groki Bot is an open-source desktop robot (M5Stack CoreS3 with a Stack-chan base
 ## Features
 
 - Native voice (macOS): talk directly with an agent in the Grok Bot app, using the app's existing login on your Mac, with no separate xAI voice API key.
-- Tap the face to talk. The robot answers with a short beep and a red dot on the tan bezel, and does not introduce itself out loud. It hangs up 10 seconds after it finishes speaking or you stop talking, so the xAI session is not left open. Hold the top of the head for 3 seconds for a short happy dance.
+- Tap the face to talk. The robot answers with a short beep and a red dot on the tan bezel, and does not introduce itself out loud. It hangs up 10 seconds after it finishes speaking or you stop talking, so the xAI session is not left open. A Discord `POST /mcp/say` is answered with HTTP 202 as soon as the line is queued, then a local chirp, before xAI is contacted. Hold the top of the head for 3 seconds for a short happy dance.
 - Dynamic face tracking: keep the robot facing you as you move, using your Mac camera for face detection and real-time dual-axis servo steering.
 - Framed face on CoreS3: a tan bezel and dark visor, with blinking, a talking mouth, a wider smile during the happy dance, and a sleepy look after about 40 seconds idle. The red awake dot and battery sit on the bezel.
 - One-click web flashing and OTA: deploy without setting up a local toolchain, flashing firmware directly from Chrome or Edge and updating over Wi-Fi via on-device OTA.

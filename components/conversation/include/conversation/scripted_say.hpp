@@ -57,6 +57,30 @@ bool is_kana_utterance(std::string_view text);
 // Pure queue policy. `slot_taken` means one scripted line is already waiting.
 SayAccept decide_say(SayPhase phase, bool slot_taken, bool kana);
 
+// HTTP answer for one decision. An accepted English line is 202 with
+// queued=true and does not wait for the websocket or for playback.
+// Busy stays 409. Unavailable stays 503. Kana on the local engine is 200.
+struct SayHttpContract {
+    int status{400};
+    bool queued{false};
+    bool waits_for_playback{false};
+};
+
+inline SayHttpContract say_http_contract(SayAccept accept) noexcept {
+    switch (accept) {
+    case SayAccept::PlayNow:
+    case SayAccept::Queued:
+        return SayHttpContract{202, true, false};
+    case SayAccept::Busy:
+        return SayHttpContract{409, false, false};
+    case SayAccept::Unavailable:
+        return SayHttpContract{503, false, false};
+    case SayAccept::Jtts:
+        return SayHttpContract{200, false, false};
+    }
+    return SayHttpContract{400, false, false};
+}
+
 // response.create JSON that asks the current session voice to speak `text`
 // exactly. The object has no voice field, so the live session voice is unchanged.
 std::string verbatim_response_json(std::string_view text);

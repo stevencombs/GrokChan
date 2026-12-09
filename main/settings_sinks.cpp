@@ -531,33 +531,21 @@ void register_mcp_sinks()
         const bool will_speak = accept == stackchan::conversation::SayAccept::PlayNow ||
                                 accept == stackchan::conversation::SayAccept::Queued ||
                                 accept == stackchan::conversation::SayAccept::Jtts;
-        if (will_speak && face.has_value() && g_state != nullptr) {
-            g_state->face.expression.store(static_cast<int>(*face), std::memory_order_relaxed);
-            g_state->note_face_activity();
+        if (will_speak && g_state != nullptr) {
+            const auto then_face = static_cast<std::uint8_t>(face.value_or(stackchan::avatar::Expression::Happy));
+            g_state->mcp_say_then_face.store(then_face, std::memory_order_relaxed);
+            g_state->mcp_say_alert.store(true, std::memory_order_release);
         }
         const std::string label = stackchan::conversation::say_log_label(parsed.speaker);
         const auto chars = static_cast<unsigned>(parsed.text.size());
         switch (accept) {
         case stackchan::conversation::SayAccept::PlayNow:
         case stackchan::conversation::SayAccept::Queued: {
-            ESP_LOGI(kTag, "mcp say engine=xai queued=%s speaker=%s chars=%u",
-                     accept == stackchan::conversation::SayAccept::Queued ? "yes" : "no", label.c_str(), chars);
-            const std::int64_t deadline = esp_timer_get_time() + (5LL * 60 + 20) * 1000000LL;
-            while (esp_timer_get_time() < deadline) {
-                const auto result = stackchan::conversation::scripted_say_result();
-                if (result == stackchan::conversation::SayResult::Spoken) {
-                    return McpSayResult{McpSayOutcome::Accepted, nullptr};
-                }
-                if (result == stackchan::conversation::SayResult::Refused) {
-                    return McpSayResult{McpSayOutcome::Refused, nullptr};
-                }
-                if (result == stackchan::conversation::SayResult::Failed) {
-                    return McpSayResult{McpSayOutcome::Unavailable, nullptr};
-                }
-                vTaskDelay(pdMS_TO_TICKS(50));
-            }
-            stackchan::conversation::scripted_say_set_result(stackchan::conversation::SayResult::Failed);
-            return McpSayResult{McpSayOutcome::Unavailable, nullptr};
+            // Answer from the HTTP task now. The conversation task chirps,
+            // then opens xAI and hangs up after playback. This task does not
+            // wait on the socket.
+            ESP_LOGI(kTag, "mcp say queued speaker=%s chars=%u", label.c_str(), chars);
+            return McpSayResult{McpSayOutcome::Queued, nullptr};
         }
         case stackchan::conversation::SayAccept::Busy:
             ESP_LOGI(kTag, "mcp say busy speaker=%s chars=%u", label.c_str(), chars);

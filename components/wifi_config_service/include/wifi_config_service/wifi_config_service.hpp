@@ -198,8 +198,8 @@ void set_camera_reg_sink(CameraRegSink sink);
 
 // Result of `POST /mcp/say`. The handler maps this onto HTTP status.
 enum class McpSayOutcome : std::uint8_t {
-    Accepted,     // xAI session will speak it on the next loop
-    Queued,       // xAI session is mid-turn; spoken when playback drains
+    Accepted,     // kept for older callers; the handler answers 202 either way
+    Queued,       // line is in the mailbox; HTTP already returned 202
     Busy,         // a scripted line is already waiting → 409
     Unavailable,  // no xAI client and the text is not kana → 503
     Jtts,         // kana fallback; the on-device engine was started

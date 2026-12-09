@@ -35,6 +35,7 @@ using stackchan::conversation::scripted_say_abandon;
 using stackchan::conversation::scripted_say_pending;
 using stackchan::conversation::scripted_say_reset;
 using stackchan::conversation::scripted_say_set_phase;
+using stackchan::conversation::say_http_contract;
 using stackchan::conversation::scripted_say_submit;
 using stackchan::conversation::scripted_say_take;
 using stackchan::conversation::verbatim_response_json;
@@ -139,6 +140,20 @@ void test_log_label() {
     CHECK(say_log_label("abcdefghijklmnopqrstuvwxyz0123456789") == "abcdefghijklmnopqrstuvwxyz012345");
 }
 
+void test_http_contract() {
+    const auto now = say_http_contract(SayAccept::PlayNow);
+    const auto queued = say_http_contract(SayAccept::Queued);
+    CHECK(now.status == 202);
+    CHECK(queued.status == 202);
+    CHECK(now.queued && queued.queued);
+    CHECK(!now.waits_for_playback);
+    CHECK(!queued.waits_for_playback);
+    CHECK(say_http_contract(SayAccept::Busy).status == 409);
+    CHECK(say_http_contract(SayAccept::Unavailable).status == 503);
+    CHECK(say_http_contract(SayAccept::Jtts).status == 200);
+    CHECK(!say_http_contract(SayAccept::Jtts).waits_for_playback);
+}
+
 void test_mailbox() {
     scripted_say_reset();
     SayJob english;
@@ -190,6 +205,7 @@ int main() {
     test_verbatim_json();
     test_parse();
     test_log_label();
+    test_http_contract();
     test_mailbox();
     if (g_failures != 0) {
         std::fprintf(stderr, "%d/%d checks failed\n", g_failures, g_checks);

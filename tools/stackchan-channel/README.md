@@ -144,7 +144,7 @@ curl -X POST -H "Authorization: Bearer $STACKCHAN_TOKEN" \
      "http://stackchan-XXXXXX.local/mcp/say"
 ```
 
-A 200 body looks like `{"ok":true,"engine":"xai","queued":false}`. `queued` is true when the robot is already in a conversation turn; the line is spoken when that turn's audio drains. `engine` is `jtts` only when the text is kana and the xAI session is down.
+An accepted English line is HTTP 202 with `{"ok":true,"engine":"xai","queued":true}`. The handler returns that as soon as the line is in the one-deep mailbox. It does not wait for the xAI websocket or for playback. `engine` is `jtts` and the status is 200 only when the text is kana and the xAI session is down.
 
 ### Through Claude Code
 
@@ -164,7 +164,7 @@ Claude calls `mcp__stackchan__say` with English text and the robot speaks in its
 | `HTTP 409` | One scripted line is already waiting. Wait for `say_done`, then send the next |
 | `HTTP 503` | `{"error":"voice session unavailable"}` — the xAI session is down and the text is not kana. `sink not registered` means the firmware is still starting |
 | `fetch error: ENOTFOUND` | The Cloudflare Tunnel is down, or DNS has not propagated |
-| Nothing is spoken (`say` returns 200 but there is no sound) | The session rejected the line (a `say_done` still arrives), or the ECHO BASE is not connected (AtomS3R) |
+| Nothing is spoken (`say` returns 202 but there is no speech) | xAI could not open the session (no credits, no Wi-Fi). The robot still chirps, then the face shows doubt. A `say_done` still arrives. The firmware does not retry the socket |
 
 ## Files
 
@@ -202,13 +202,13 @@ Phase 1 is the firmware API. A service such as Steven's retroBot runs on a compu
 The service holds the bearer token (the same value as the settings page). For each line the bot should speak:
 
 1. `POST /mcp/say` with JSON `{"text":"...","expression":"happy","speaker":"retroBot"}` and `Authorization: Bearer <token>`. `speaker` shows up in the device log as a label. The spoken text is not logged.
-2. On HTTP 200, keep the line's place until `say_done` arrives. `queued:true` means the robot is mid-conversation and will speak this line when the current playback drains. `queued:false` means the line was accepted onto the live xAI session immediately.
+2. On HTTP 202 `{"ok":true,"engine":"xai","queued":true}`, the line is queued. The HTTP call does not wait for speech. Keep the line's place until `say_done` arrives. The robot chirps and changes face before it opens xAI. A second line while this one is waiting is HTTP 409.
 3. On HTTP 409, the one waiting slot is full. Hold the line and retry after `say_done`.
-4. On HTTP 503, the xAI session is down. Retry later. Kana text is the exception: the on-device Japanese engine speaks it and the response says `"engine":"jtts"`.
+4. On HTTP 503, this firmware has no xAI client and the text is not kana. Kana text uses the on-device Japanese engine and the response is HTTP 200 `{"ok":true,"engine":"jtts","queued":false}`.
 
 Events: one `GET /mcp/events` (SSE) per listener. A second GET replaces the first. The bridge wants `say_done` to know playback finished, and can also watch `conversation_state` (`listening` vs `talking`) if it wants to prefer a quiet moment. `expression` on the say body is applied with the same names as `POST /mcp/expression`, and only when the line is actually accepted.
 
-The voice is the session voice the robot already uses (`eve` on the xAI speech session). The say path does not select a different voice. Audio, the mouth, and the speech LEDs follow the same playback path as a normal reply. Expect about a network round trip before the first samples, then the length of the sentence. A say that arrives while the user is mid-sentence waits. A say that arrives while the session is still connecting gets 503. If the session accepts the line and no audio arrives within 15 seconds, `say_done` still fires.
+The voice is the session voice the robot already uses (`eve` on the xAI speech session). The say path does not select a different voice. Audio, the mouth, and the speech LEDs follow the same playback path as a normal reply. Expect the 202 immediately, a local chirp, then about a network round trip before the first samples, then the length of the sentence. A say that arrives while the user is mid-sentence waits for that turn to finish, and still returns 202. If xAI cannot connect, the face shows doubt and `say_done` still fires. The firmware does not open the socket again until the next tap, power-button press, or `/mcp/say`. If the session accepts the line and no audio arrives within 15 seconds, `say_done` still fires.
 
 ```bash
 # Mac on the LAN. Replace the host with the robot's mDNS name or IP.
