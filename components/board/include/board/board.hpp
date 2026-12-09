@@ -63,10 +63,17 @@ struct BoardProfile {
     // StopWatch needs 16: the ES8311 → AW8737A path has a 200 kΩ input
     // attenuator eating ~-8 dB.
     std::uint8_t speaker_magnification = 0;
-    // Per-board factory speaker volume — the "100 %" reference the user
-    // gain slider multiplies. Weak downstream paths (StopWatch, Module
-    // Audio line-out) ship at full digital scale.
+    // Per-board "100 %" M5.Speaker master byte. The mixer squares it.
+    // CoreS3's AW88298 path used to sit at 128, so "set volume to 100"
+    // was about −12 dB below full master. 255 is full master. StopWatch
+    // and Module Audio were already there. Atom Echo stays at 128 because
+    // its magnification is already high enough to clip at full master.
     std::uint8_t speaker_base_volume = 128;
+    // Linear gain on the conversation playback copy (1 = none). CoreS3
+    // uses 2 (+6 dB) with a soft knee, because magnification 4 still
+    // leaves a full-scale sample about −6 dB down at master 255, and
+    // voice PCM is quieter than that. Mouth/LED RMS is taken before it.
+    float playback_makeup = 1.0f;
     // Round panel (StopWatch AMOLED): render inside the inscribed circle.
     bool circular_display = false;
     // On-device UI flavour: true = atom_status button overlay (no LCD

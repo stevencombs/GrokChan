@@ -627,6 +627,7 @@ void draw_conversation()
     case ConvStatus::Yielded: status_text = "Speaker busy"; status_color = dim; break;
     case ConvStatus::Reconnecting: status_text = "Reconnecting..."; status_color = warn; break;
     case ConvStatus::Error: status_text = "Connection error"; status_color = err; break;
+    case ConvStatus::Idle: status_text = "Idle"; status_color = dim; break;
     }
     const std::uint32_t reconnects = g_state->conv.reconnects.load(std::memory_order_relaxed);
     char rc[16];

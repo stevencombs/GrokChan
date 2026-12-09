@@ -248,6 +248,16 @@ void run_happy_dance(SharedState& state, bool move_servos, float back_yaw, float
             M5.update();
         }
 
+        // CoreS3 power key, short press only. wasClicked is the release of a
+        // press that did not reach the hold threshold, so the AXP2101 long
+        // press that powers the board off is left alone. The reset button is
+        // a chip reset and is not readable here.
+        if (M5.BtnPWR.wasClicked()) {
+            g_state->wake_from_power.store(true, std::memory_order_relaxed);
+            g_state->screen_wake_request.store(true, std::memory_order_relaxed);
+            ESP_LOGI(kTag, "power button short press → wake");
+        }
+
         const std::uint32_t now_ms = static_cast<std::uint32_t>(esp_timer_get_time() / 1000);
 
         // Live-apply speaker_volume_pct changes from the device-UI (BLE /
@@ -349,6 +359,7 @@ void run_happy_dance(SharedState& state, bool move_servos, float back_yaw, float
                     // speaking, also interrupt the reply so the mic can
                     // come back. Corner taps and the settings UI consume
                     // the press above and do not reach here.
+                    g_state->wake_from_power.store(false, std::memory_order_relaxed);
                     g_state->screen_wake_request.store(true, std::memory_order_relaxed);
                     if (barge_in_armed) {
                         g_state->barge_in_request.store(true, std::memory_order_relaxed);

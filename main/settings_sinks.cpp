@@ -3,6 +3,8 @@
 
 #include "settings_sinks.hpp"
 
+#include "speaker_gain.hpp"
+
 #include "voice_db.hpp"
 #include "hmm_voice.hpp"
 
@@ -16,6 +18,7 @@
 #include <M5Unified.h>
 #include <esp_heap_caps.h>
 #include <esp_log.h>
+#include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/idf_additions.h>
 #include <freertos/task.h>
@@ -41,9 +44,10 @@ SharedState* g_state = nullptr;
 
 // Per-board factory speaker volume (the "100 %" reference for the user
 // gain). Captured once at boot; the live-apply sink multiplies by the
-// user's percent and clamps to 255. Default 128 = M5Unified's CoreS3
-// half-scale until the boot path overwrites it.
-std::uint8_t g_speaker_base_volume = 128;
+// user's percent and clamps to 255. Default matches CoreS3 full master
+// so a request for 100 is loud even if boot never overwrites it.
+std::uint8_t g_speaker_base_volume = kCores3SpeakerBase;
+float g_playback_makeup = 1.0f;
 
 // jtts::Options used by start_say_worker (and therefore by both the
 // /api/jtts-say settings test button and BLE chr 0x2d). Populated at
@@ -348,6 +352,19 @@ void set_speaker_base_volume(std::uint8_t base)
     g_speaker_base_volume = base;
 }
 
+void set_playback_makeup(float gain) noexcept
+{
+    if (!(gain > 0.0f)) {
+        gain = 1.0f;
+    }
+    g_playback_makeup = gain;
+}
+
+float playback_makeup() noexcept
+{
+    return g_playback_makeup;
+}
+
 void set_say_options(const stackchan::jtts::Options& opts)
 {
     g_say_opts = opts;
@@ -356,10 +373,11 @@ void set_say_options(const stackchan::jtts::Options& opts)
 
 void apply_speaker_volume(std::uint16_t pct) noexcept
 {
+    // Loudness curve is M5Unified's master^2, not a second square here.
+    // See speaker_gain.hpp. The percent is what NVS stores.
     if (pct > 200) pct = 200;
-    int v = static_cast<int>(g_speaker_base_volume) * static_cast<int>(pct) / 100;
-    if (v > 255) v = 255;
-    if (v < 0) v = 0;
+    const std::uint8_t shaped = master_from_percent(g_speaker_base_volume, pct);
+    int v = shaped;
     // One-touch mute overrides the percent: master volume goes to 0 while
     // the flag is set, and the user's pct survives untouched for unmute.
     if (g_state != nullptr && g_state->speaker.muted.load(std::memory_order_relaxed)) {
@@ -513,19 +531,22 @@ void register_mcp_sinks()
         const bool will_speak = accept == stackchan::conversation::SayAccept::PlayNow ||
                                 accept == stackchan::conversation::SayAccept::Queued ||
                                 accept == stackchan::conversation::SayAccept::Jtts;
-        if (will_speak && face.has_value() && g_state != nullptr) {
-            g_state->face.expression.store(static_cast<int>(*face), std::memory_order_relaxed);
-            g_state->note_face_activity();
+        if (will_speak && g_state != nullptr) {
+            const auto then_face = static_cast<std::uint8_t>(face.value_or(stackchan::avatar::Expression::Happy));
+            g_state->mcp_say_then_face.store(then_face, std::memory_order_relaxed);
+            g_state->mcp_say_alert.store(true, std::memory_order_release);
         }
         const std::string label = stackchan::conversation::say_log_label(parsed.speaker);
         const auto chars = static_cast<unsigned>(parsed.text.size());
         switch (accept) {
         case stackchan::conversation::SayAccept::PlayNow:
-            ESP_LOGI(kTag, "mcp say engine=xai queued=no speaker=%s chars=%u", label.c_str(), chars);
-            return McpSayResult{McpSayOutcome::Accepted, nullptr};
-        case stackchan::conversation::SayAccept::Queued:
-            ESP_LOGI(kTag, "mcp say engine=xai queued=yes speaker=%s chars=%u", label.c_str(), chars);
+        case stackchan::conversation::SayAccept::Queued: {
+            // Answer from the HTTP task now. The conversation task chirps,
+            // then opens xAI and hangs up after playback. This task does not
+            // wait on the socket.
+            ESP_LOGI(kTag, "mcp say queued speaker=%s chars=%u", label.c_str(), chars);
             return McpSayResult{McpSayOutcome::Queued, nullptr};
+        }
         case stackchan::conversation::SayAccept::Busy:
             ESP_LOGI(kTag, "mcp say busy speaker=%s chars=%u", label.c_str(), chars);
             return McpSayResult{McpSayOutcome::Busy, nullptr};

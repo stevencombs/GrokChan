@@ -228,11 +228,17 @@ BoardProfile profile_for(BoardKind kind) noexcept
     case BoardKind::M5Base:
         p.has_servo_bus = true;
         p.has_camera = true; // GC0308 on the CoreS3 mainboard
+        // AW88298: analog volume register is already 0 dB. 100% must be
+        // full digital master, plus a modest soft-limited playback boost.
+        p.speaker_base_volume = 255;
+        p.playback_makeup = 2.0f;
         break;
     case BoardKind::TakaoBase:
         p.has_servo_bus = true;
         // CoreS3 SE (the usual Takao host) has no camera; keep it off until
-        // a camera-equipped Takao build shows up.
+        // a camera-equipped Takao build shows up. Same AW88298 speaker.
+        p.speaker_base_volume = 255;
+        p.playback_makeup = 2.0f;
         break;
     case BoardKind::AtomNyan:
     case BoardKind::AtomS3:

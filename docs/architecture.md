@@ -4,7 +4,7 @@ English · [Chinese](architecture.zh-CN.md)
 
 Groki Bot has three layers. Each one is optional on top of the one before it:
 
-1. **Firmware** on the robot (M5Stack CoreS3 with a Stack-chan base). On its own it talks to OpenAI Realtime, Gemini Live, or xAI speech with your API key. The xAI path wakes on "Retro Bot" or a face tap: a short beep, an upper-left icon, and no spoken hello.
+1. **Firmware** on the robot (M5Stack CoreS3 with a Stack-chan base). On its own it talks to OpenAI Realtime, Gemini Live, or xAI speech with your API key. The xAI path stays idle until a face tap or a short press of the power button: a short beep, an upper-left icon, and no spoken hello.
 2. **Gateway** on your computer ([gateway/](../gateway/README.md)). The robot sends its microphone audio to the gateway instead; the gateway runs Gemini Live with its own "Hi Grok" keyword and exposes an MCP server for Claude and other MCP clients.
 3. **Grok Bot hand-off**. The gateway can pass tasks to an agent in the Grok Bot app through a small local forwarding service, and read the agent's replies aloud through the robot.
 
@@ -72,7 +72,7 @@ The same picture as text:
 
 The conversation component (`components/conversation/`) has three clients: OpenAI Realtime (`wss://api.openai.com/v1/realtime`), Gemini Live (`wss://generativelanguage.googleapis.com/...BidiGenerateContent`) and XiaoZhi (used for path 2). The provider and API key are set over BLE or the Wi-Fi settings page and stored in NVS; nothing is compiled in. The robot streams microphone audio up and plays the reply audio, while the mouth, expressions and head follow the audio locally.
 
-The firmware also has its own token-protected HTTP API (`/mcp/state`, `/mcp/expression`, `/mcp/balloon`, `/mcp/say`), used by [tools/stackchan-channel/](../tools/stackchan-channel/README.md) (an MCP server for Claude Code) and by the scripts in [tools/face-demo/](../tools/face-demo/README.md). `POST /mcp/say` speaks English by injecting the line into the live xAI speech session, so the mouth and speech LEDs follow a normal reply. The bearer token is set on the Wi-Fi settings page (Maintenance → Claude Code Channel) and stored in NVS. That API is separate from the gateway. A Discord bot on the LAN can POST `say` and listen to `GET /mcp/events`; the shape is described in [Bridging a Discord bot](../tools/stackchan-channel/README.md#bridging-a-discord-bot). No bridge ships in this repository yet.
+The firmware also has its own token-protected HTTP API (`/mcp/state`, `/mcp/expression`, `/mcp/balloon`, `/mcp/say`), used by [tools/stackchan-channel/](../tools/stackchan-channel/README.md) (an MCP server for Claude Code) and by the scripts in [tools/face-demo/](../tools/face-demo/README.md). `POST /mcp/say` checks the bearer token and the body, queues one English line, and returns HTTP 202 `{"ok":true,"engine":"xai","queued":true}` before it opens xAI. Playback still uses the live speech session, so the mouth and speech LEDs follow a normal reply, and the session hangs up when that playback finishes. The bearer token is set on the Wi-Fi settings page (Maintenance → Claude Code Channel) and stored in NVS. That API is separate from the gateway. A Discord bot on the LAN can POST `say` and listen to `GET /mcp/events`; the shape is described in [Bridging a Discord bot](../tools/stackchan-channel/README.md#bridging-a-discord-bot). No bridge ships in this repository yet.
 
 ## 2. Robot and gateway
 

@@ -13,8 +13,11 @@ struct LedTaskArgs {
     board::LedStrip* strip; // owned by Board, never null when start_led_task is called
 };
 
-// Pinned to core 1, 10 Hz. Left side stays a power light. Right side shows a
-// new colour while the bot is speaking. Brightness still comes from SharedState.
+// Core 1, priority 2, 20 Hz. The strip follows the speech envelope.
 void start_led_task(LedTaskArgs& args);
+
+// Iterations of the LED loop. The heartbeat prints this so a frozen
+// led_refresh_exit stage is not mistaken for a dead task.
+std::uint32_t led_task_loops() noexcept;
 
 } // namespace stackchan::app

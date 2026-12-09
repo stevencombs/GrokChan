@@ -29,6 +29,7 @@ enum class ConvStatus : int {
     Yielded,      // handed off to BLE / Wi-Fi audio streaming
     Reconnecting, // recovering after a transport error
     Error,        // connect attempt failed
+    Idle,         // xAI is up on Wi-Fi and waiting for a face tap or /mcp/say
 };
 
 // A value guarded by a mutex with a lock-free version counter: the writer
@@ -235,7 +236,7 @@ public:
     // --- Speaker output (settings sinks + demo_loop watcher) ---------------
     struct Speaker {
         // User-set speaker output volume (integer percent 0..200, 100 =
-        // factory default per board). Seeded from cfg.speaker_volume_pct at
+        // full loudness on CoreS3). Seeded from cfg.speaker_volume_pct at
         // boot; updated live by the BLE/HTTP/device UI sliders, which also
         // call M5.Speaker.setVolume() + save_speaker_volume() so the change
         // takes effect immediately and survives reboot.
@@ -285,9 +286,14 @@ public:
         std::atomic<std::uint8_t> mode{3};             // 3 = kModeGradient (rainbow)
         std::atomic<std::uint32_t> color{0x00404040u}; // ignored by gradient
         std::atomic<std::uint8_t> brightness{26};
-        // Happy-dance pattern (groki_motion::DanceLed). 0 is the normal
-        // power light plus the right-ear speech cycle. led_task reads it.
+        // Happy-dance pattern (groki_motion::DanceLed). 0 leaves the strip
+        // on the speech envelope. led_task reads it. A /mcp/say acknowledgement
+        // must not set this: Gold here replaces the speech colours until
+        // something stores 0 again.
         std::atomic<std::uint8_t> fx{0};
+        // Uptime ms until which led_task paints a gold flash on the same
+        // strip, then returns to fx / speech. 0 means no flash.
+        std::atomic<std::uint32_t> alert_until_ms{0};
         // Index into kC64SpeakPalette. The conversation task steps it on
         // each syllable of the playback envelope. 0 when idle.
         std::atomic<std::uint8_t> speak_color{0};
@@ -370,11 +376,20 @@ public:
     // interrupt now that voice input is paused for the whole assistant turn.
     std::atomic<bool> barge_in_request{false};
 
-    // Set by the LCD touch handler when a tap on the face (not a corner
-    // control, and not while the settings UI is open) should wake the
-    // assistant. The conversation task consumes it and, on backends that
-    // support it, asks the model to greet and listen.
+    // Set by a face tap (not a corner control, and not while the settings UI
+    // is open) or by a short press of the CoreS3 power button. The
+    // conversation task consumes it: the first one opens the xAI session,
+    // the next one ends it. wake_from_power is set only for the power key
+    // so the log can name the source; a face tap clears it.
     std::atomic<bool> screen_wake_request{false};
+    std::atomic<bool> wake_from_power{false};
+
+    // Set by POST /mcp/say once the line is in the mailbox. The conversation
+    // task plays a local chirp, LED flash, and face change before it opens
+    // xAI. mcp_say_then_face is the expression after the surprised flash
+    // (Happy when the request did not name one).
+    std::atomic<bool> mcp_say_alert{false};
+    std::atomic<std::uint8_t> mcp_say_then_face{1};
 
     // --- Balloon (mutex + completion callback; render_task consumes) -------
 

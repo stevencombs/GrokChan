@@ -35,6 +35,7 @@ using stackchan::conversation::scripted_say_abandon;
 using stackchan::conversation::scripted_say_pending;
 using stackchan::conversation::scripted_say_reset;
 using stackchan::conversation::scripted_say_set_phase;
+using stackchan::conversation::say_http_contract;
 using stackchan::conversation::scripted_say_submit;
 using stackchan::conversation::scripted_say_take;
 using stackchan::conversation::verbatim_response_json;
@@ -60,7 +61,7 @@ void test_decide() {
     CHECK(decide_say(SayPhase::Busy, false, true) == SayAccept::Queued);
     CHECK(decide_say(SayPhase::Busy, true, false) == SayAccept::Busy);
     CHECK(decide_say(SayPhase::Ready, true, true) == SayAccept::Busy);
-    CHECK(decide_say(SayPhase::Down, false, false) == SayAccept::Unavailable);
+    CHECK(decide_say(SayPhase::Down, false, false) == SayAccept::Queued);
     CHECK(decide_say(SayPhase::Down, false, true) == SayAccept::Jtts);
     CHECK(decide_say(SayPhase::Down, true, true) == SayAccept::Busy);
 }
@@ -139,6 +140,20 @@ void test_log_label() {
     CHECK(say_log_label("abcdefghijklmnopqrstuvwxyz0123456789") == "abcdefghijklmnopqrstuvwxyz012345");
 }
 
+void test_http_contract() {
+    const auto now = say_http_contract(SayAccept::PlayNow);
+    const auto queued = say_http_contract(SayAccept::Queued);
+    CHECK(now.status == 202);
+    CHECK(queued.status == 202);
+    CHECK(now.queued && queued.queued);
+    CHECK(!now.waits_for_playback);
+    CHECK(!queued.waits_for_playback);
+    CHECK(say_http_contract(SayAccept::Busy).status == 409);
+    CHECK(say_http_contract(SayAccept::Unavailable).status == 503);
+    CHECK(say_http_contract(SayAccept::Jtts).status == 200);
+    CHECK(!say_http_contract(SayAccept::Jtts).waits_for_playback);
+}
+
 void test_mailbox() {
     scripted_say_reset();
     SayJob english;
@@ -146,7 +161,9 @@ void test_mailbox() {
     english.speaker = "retroBot";
     english.kana = false;
 
-    CHECK(scripted_say_submit(english) == SayAccept::Unavailable);
+    CHECK(scripted_say_submit(english) == SayAccept::Queued);
+    CHECK(scripted_say_pending());
+    scripted_say_reset();
     CHECK(!scripted_say_pending());
 
     SayJob kana;
@@ -188,6 +205,7 @@ int main() {
     test_verbatim_json();
     test_parse();
     test_log_label();
+    test_http_contract();
     test_mailbox();
     if (g_failures != 0) {
         std::fprintf(stderr, "%d/%d checks failed\n", g_failures, g_checks);

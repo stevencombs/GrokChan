@@ -48,16 +48,16 @@ target_link_libraries(conversation_test_control_dispatch PRIVATE cjson_host)
 target_compile_options(conversation_test_control_dispatch PRIVATE -Wall -Wextra)
 add_test(NAME control_dispatch COMMAND conversation_test_control_dispatch)
 
-add_executable(conversation_test_wake_phrase test_wake_phrase.cpp)
-target_include_directories(conversation_test_wake_phrase PRIVATE ${CONVERSATION_ROOT}/include)
-target_compile_options(conversation_test_wake_phrase PRIVATE -Wall -Wextra)
-add_test(NAME wake_phrase COMMAND conversation_test_wake_phrase)
-
 add_executable(conversation_test_scripted_say test_scripted_say.cpp ${CONVERSATION_ROOT}/scripted_say.cpp)
 target_include_directories(conversation_test_scripted_say PRIVATE ${CONVERSATION_ROOT}/include)
 target_link_libraries(conversation_test_scripted_say PRIVATE cjson_host Threads::Threads)
 target_compile_options(conversation_test_scripted_say PRIVATE -Wall -Wextra)
 add_test(NAME scripted_say COMMAND conversation_test_scripted_say)
+
+add_executable(conversation_test_session_policy test_session_policy.cpp)
+target_include_directories(conversation_test_session_policy PRIVATE ${CONVERSATION_ROOT}/include)
+target_compile_options(conversation_test_session_policy PRIVATE -Wall -Wextra)
+add_test(NAME session_policy COMMAND conversation_test_session_policy)
 
 add_executable(conversation_test_retrobot_persona test_retrobot_persona.cpp)
 target_include_directories(conversation_test_retrobot_persona PRIVATE ${CONVERSATION_ROOT}/include)

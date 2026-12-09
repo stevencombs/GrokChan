@@ -45,6 +45,29 @@ inline std::uint8_t c64_led_channel(std::uint8_t channel) noexcept {
     return static_cast<std::uint8_t>(out > 255 ? 255 : out);
 }
 
+// Gain for the PY32 body LEDs while speaking. The mouth pose already moves
+// at 0.33; below a floor the 5-bit WS2812 colour quantises to black, which
+// is why the strip stayed dark after the white pulse was replaced with the
+// C64 palette. 0 means "not speaking".
+inline std::uint8_t speech_led_gain(float mouth) noexcept {
+    if (!(mouth > 0.02f)) {
+        return 0;
+    }
+    float m = mouth;
+    if (m > 1.0f) {
+        m = 1.0f;
+    }
+    int level = static_cast<int>(m * 255.0f);
+    if (level < 160) {
+        level = 160;
+    }
+    level &= ~7;
+    if (level > 255) {
+        level = 255;
+    }
+    return static_cast<std::uint8_t>(level);
+}
+
 inline float rms_amplitude(const std::int16_t* samples, std::size_t count) noexcept {
     if (samples == nullptr || count == 0) {
         return 0.0f;

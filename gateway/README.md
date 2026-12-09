@@ -12,8 +12,8 @@ the firmware and Grok Bot is described in
   microphone and speaker.
 - **"Hi Grok" wake word**, detected on your computer, so the gateway only
   forwards microphone audio to the selected voice backend after you call the robot.
-  The robot's own xAI speech path wakes on "Retro Bot" or a face tap; this
-  keyword is only the computer-side gate.
+  The robot's own xAI speech path opens on a face tap or a short press of the
+  power button; this keyword is only the computer-side gate.
 - **An MCP server** so Claude Code, Claude Desktop, or any other MCP client
   can make the robot speak and read its status.
 - **Face tracking** on a Mac with a camera: the robot turns its head to
@@ -471,7 +471,7 @@ reconnect the MCP client, after a change).
 
 ## Bridging a Discord bot
 
-A bot such as retroBot can speak through the robot over Wi-Fi without this gateway and without USB. The robot's own HTTP API (`POST /mcp/say`, `GET /mcp/events`) takes a bearer token from the Wi-Fi settings page and speaks English in the xAI voice the robot already uses. How a LAN service should POST a line, wait for `say_done`, and handle a busy robot is written up in [tools/stackchan-channel/README.md](../tools/stackchan-channel/README.md#bridging-a-discord-bot). That page is the design. This repository does not include the bridge.
+A bot such as retroBot can speak through the robot over Wi-Fi without this gateway and without USB. The robot's own HTTP API (`POST /mcp/say`, `GET /mcp/events`) takes a bearer token from the Wi-Fi settings page. `POST /mcp/say` returns HTTP 202 as soon as the line is queued, then speaks English in the xAI voice the robot already uses. How a LAN service should POST a line, wait for `say_done`, and handle a busy robot is written up in [tools/stackchan-channel/README.md](../tools/stackchan-channel/README.md#bridging-a-discord-bot). That page is the design. This repository does not include the bridge.
 
 ## MCP tools
 

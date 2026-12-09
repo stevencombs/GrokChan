@@ -18,6 +18,14 @@ CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 # Logging.
 CONFIG_LOG_DEFAULT_LEVEL_INFO=y
 
+# HTTP 101 upgrade buffer inside esp-tls's websocket transport. Cloudflare's
+# response headers for api.x.ai no longer fit in the 1024 default, so connect
+# fails with "Header size exceeded buffer size" before any WebSocket frame.
+# This is not the client's frame buffer (that is buffer_size on the xAI
+# client). CMakeLists.txt raises an existing build sdkconfig to this value;
+# sdkconfig.defaults alone does not override a value already saved.
+CONFIG_WS_BUFFER_SIZE=4096
+
 # Main task (runs app_main → demo_loop forever, incl. jtts babble synthesis).
 # Measured peak use is ~3.9 KiB (diag_stack_hwm 2026-06-12: HWM=8432 of
 # 12288); 8 KiB leaves >4 KiB margin. The previous 12 KiB was budgeted for a
@@ -126,6 +134,14 @@ CONFIG_MDNS_RESOLVE_TEST_SERVICES=n
 # resolve (unicast / HTTP / RTP still work). A plain BSD socket joining the
 # same group receives it fine, so the socket backend fixes reception.
 CONFIG_MDNS_NETWORKING_SOCKET=y
+
+# lwIP already asks for A before AAAA. A DHCP DNS server that never answers
+# still burns a full retry cycle (~6 s) inside getaddrinfo, and the websocket
+# then fails before TLS with errno 119 (EINPROGRESS left by the non-blocking
+# connect). 1.1.1.1 is consulted only after the DHCP servers time out.
+CONFIG_LWIP_DNS_MAX_SERVERS=3
+CONFIG_LWIP_FALLBACK_DNS_SERVER_SUPPORT=y
+CONFIG_LWIP_FALLBACK_DNS_SERVER_ADDRESS="1.1.1.1"
 
 # Advertise preferred connection parameters via the GAP service so the
 # central can pick a tight interval from the start. Values are in

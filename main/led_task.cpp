@@ -3,6 +3,7 @@
 
 #include "led_task.hpp"
 
+#include <atomic>
 #include <cstdint>
 
 #include <esp_log.h>
@@ -22,10 +23,11 @@ namespace stackchan::app {
 namespace {
 
 constexpr const char* kTag = "led";
-// 10 Hz. Faster refresh crowded core 1 and dropped screen taps.
-// 50 Hz, so a 25 ms attack is visible. I2C is skipped when the colour
-// has not moved.
-constexpr TickType_t kPeriodTicks = pdMS_TO_TICKS(20);
+// 20 Hz. The diag span only wraps show(), so an unchanged colour leaves
+// the heartbeat sitting on led_refresh_exit even while this loop is
+// running. g_loops is what proves the task is still scheduled.
+constexpr TickType_t kPeriodTicks = pdMS_TO_TICKS(50);
+std::atomic<std::uint32_t> g_loops{0};
 
 inline std::uint8_t scale8(std::uint8_t c, std::uint8_t gain) noexcept {
     return static_cast<std::uint8_t>((static_cast<std::uint16_t>(c) * gain) / 255);
@@ -108,18 +110,20 @@ void led_task_entry(void* arg) {
 #endif
     bool was_talking = false;
 
-    TickType_t last_wake = xTaskGetTickCount();
     for (;;) {
+        g_loops.fetch_add(1, std::memory_order_relaxed);
         if (state.i2c_quiesce.load(std::memory_order_acquire)) {
-            vTaskDelayUntil(&last_wake, kPeriodTicks);
+            vTaskDelay(kPeriodTicks);
             continue;
         }
 
         const std::uint8_t bright = state.led.brightness.load(std::memory_order_relaxed);
         const auto fx = static_cast<groki_motion::DanceLed>(state.led.fx.load(std::memory_order_relaxed));
+        const std::uint32_t now_ms = static_cast<std::uint32_t>(esp_timer_get_time() / 1000);
+        const std::uint32_t alert_until = state.led.alert_until_ms.load(std::memory_order_relaxed);
+        const bool gold_alert = alert_until != 0 && static_cast<std::int32_t>(alert_until - now_ms) > 0;
         const bool talking = state.conv.voice_state.load(std::memory_order_relaxed) ==
                              static_cast<std::uint8_t>(avatar::VoiceState::Speaking);
-        const std::uint32_t now_ms = static_cast<std::uint32_t>(esp_timer_get_time() / 1000);
         const float mouth = state.face.mouth_open.load(std::memory_order_relaxed);
         const std::uint8_t speak_color = state.led.speak_color.load(std::memory_order_relaxed);
 #if CONFIG_GROKCHAN_DIAG
@@ -138,10 +142,17 @@ void led_task_entry(void* arg) {
         was_talking = talking;
 
         // Same envelope as the mouth. Off when idle. Colour steps on syllables.
+        // A /mcp/say flash is a short overlay on this same strip. It does not
+        // change fx, so when the deadline passes the C64 speech path runs again.
         std::uint8_t pr = 0;
         std::uint8_t pg = 0;
         std::uint8_t pb = 0;
-        if (fx == groki_motion::DanceLed::Rainbow) {
+        if (gold_alert) {
+            const std::uint8_t gain = bright < 96 ? 96 : bright;
+            pr = scale8(255, gain);
+            pg = scale8(170, gain);
+            pb = scale8(32, gain);
+        } else if (fx == groki_motion::DanceLed::Rainbow) {
             const std::uint8_t gain = bright < 96 ? 96 : bright;
             hue_to_rgb(static_cast<std::uint8_t>(now_ms / 8), pr, pg, pb);
             pr = scale8(pr, gain);
@@ -157,40 +168,51 @@ void led_task_entry(void* arg) {
             pr = scale8(255, gain);
             pg = scale8(40, gain);
             pb = scale8(180, gain);
-        } else if (talking && mouth > 0.02f) {
-            float m = mouth;
-            if (m > 1.0f) {
-                m = 1.0f;
+        } else if (talking || mouth > 0.02f) {
+            // The mouth pose moves from mouth_open even when voice_state has
+            // not flipped to Speaking yet. Do not also require the settings
+            // flag; a true flag in NVS with a missed atomic left the strip dark.
+            const auto level = speech_led_gain(mouth);
+            if (level != 0) {
+                const auto& src = kC64SpeakPalette[speak_color % kC64SpeakPaletteCount];
+                pr = scale8(c64_led_channel(src.r), level);
+                pg = scale8(c64_led_channel(src.g), level);
+                pb = scale8(c64_led_channel(src.b), level);
             }
-            // Steps of 8 keep the I2C bus off a write that the eye will not see.
-            const auto level = static_cast<std::uint8_t>(static_cast<std::uint8_t>(m * 255.0f) & ~7u);
-            const auto& src = kC64SpeakPalette[speak_color % kC64SpeakPaletteCount];
-            pr = scale8(c64_led_channel(src.r), level);
-            pg = scale8(c64_led_channel(src.g), level);
-            pb = scale8(c64_led_channel(src.b), level);
         }
 
         static std::uint8_t last_r = 1;
         static std::uint8_t last_g = 1;
         static std::uint8_t last_b = 1;
-        if (pr != last_r || pg != last_g || pb != last_b) {
+        static bool last_show_ok = false;
+        if (!last_show_ok || pr != last_r || pg != last_g || pb != last_b) {
             paint(strip, 0, n, pr, pg, pb);
             DiagSpan refresh{DiagOwner::Led, DiagStage::LedRefreshEnter, DiagStage::LedRefreshExit, "led_refresh",
                              true};
             if (const auto shown = strip.show(); !shown) {
+                last_show_ok = false;
                 ESP_LOGW(kTag, "strip refresh failed");
+            } else {
+                last_show_ok = true;
+                last_r = pr;
+                last_g = pg;
+                last_b = pb;
             }
-            last_r = pr;
-            last_g = pg;
-            last_b = pb;
         }
-        vTaskDelayUntil(&last_wake, kPeriodTicks);
+        vTaskDelay(kPeriodTicks);
     }
 }
 
 } // namespace
 
+std::uint32_t led_task_loops() noexcept {
+    return g_loops.load(std::memory_order_relaxed);
+}
+
 void start_led_task(LedTaskArgs& args) {
+    // Core 1, priority 2, as on the build where the strip tracked speech.
+    // Priority 1 on core 0 sat under Wi-Fi and the USB console, so the loop
+    // ran once at boot and then not again.
     xTaskCreatePinnedToCore(led_task_entry, "led", 4096, &args, 2, nullptr, 1);
 }
 

@@ -3,7 +3,11 @@
 
 #include "board/led_strip.hpp"
 
+#include <esp_log.h>
+
 namespace stackchan::board {
+
+constexpr const char* kPy32LedTag = "py32-led";
 
 namespace {
 
@@ -22,7 +26,9 @@ tl::expected<void, Error> Py32LedStrip::begin()
 {
     if (auto r = expander_->set_led_count(count_); !r) return r;
     clear();
-    return show();
+    if (auto r = show(); !r) return r;
+    ESP_LOGI(kPy32LedTag, "PY32 LED init ok: %u WS2812C on IO14 (I2C 0x6F)", static_cast<unsigned>(count_));
+    return {};
 }
 
 void Py32LedStrip::clear() noexcept

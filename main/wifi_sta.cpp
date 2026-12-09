@@ -17,10 +17,12 @@
 #include <esp_wifi.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <sys/time.h>
 #include <time.h>
 #include <M5Unified.h>
 
 #include <config_service/config_service.hpp>
+#include <wifi_config_service/netdiag.hpp>
 #include <wifi_config_service/wifi_config_service.hpp>
 
 #include "captive_portal.hpp"
@@ -42,6 +44,36 @@ void log_eastern_now(const char* why) {
     ESP_LOGI(kTag, "%s Eastern %04d-%02d-%02d %02d:%02d:%02d (synced=%d)", why, tm_now.tm_year + 1900,
              tm_now.tm_mon + 1, tm_now.tm_mday, tm_now.tm_hour, tm_now.tm_min, tm_now.tm_sec,
              g_clock_synced.load(std::memory_order_relaxed) ? 1 : 0);
+}
+
+// SNTP writes the BM8563 and nothing used to read it back. After a USB reset
+// the system clock is 1970 until NTP, and api.x.ai's certificate is "not yet
+// valid". Load a sane RTC value before any TLS attempt. SNTP still wins later.
+void restore_clock_from_rtc() {
+    apply_eastern_tz();
+    m5::rtc_datetime_t rtc{};
+    if (!M5.Rtc.getDateTime(&rtc) || rtc.date.year < 2024 || rtc.date.year > 2036 || rtc.date.month < 1 ||
+        rtc.date.month > 12 || rtc.date.date < 1 || rtc.date.date > 31 || rtc.time.hours < 0 || rtc.time.hours > 23 ||
+        rtc.time.minutes < 0 || rtc.time.minutes > 59) {
+        ESP_LOGW(kTag, "RTC has no usable time (year=%d)", static_cast<int>(rtc.date.year));
+        return;
+    }
+    struct tm local {};
+    local.tm_year = rtc.date.year - 1900;
+    local.tm_mon = rtc.date.month - 1;
+    local.tm_mday = rtc.date.date;
+    local.tm_hour = rtc.time.hours;
+    local.tm_min = rtc.time.minutes;
+    local.tm_sec = rtc.time.seconds;
+    local.tm_isdst = -1;
+    const time_t restored = mktime(&local);
+    if (restored <= 0) {
+        return;
+    }
+    timeval tv{};
+    tv.tv_sec = restored;
+    settimeofday(&tv, nullptr);
+    ESP_LOGI(kTag, "clock from RTC unix=%lld (SNTP still pending)", static_cast<long long>(restored));
 }
 
 // Bounded copy into a fixed field that always NUL-terminates. Used for the
@@ -130,6 +162,7 @@ void event_handler(void* /*arg*/, esp_event_base_t base, int32_t id, void* data)
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         const auto* event = static_cast<ip_event_got_ip_t*>(data);
         ESP_LOGI(kTag, "got IP: " IPSTR, IP2STR(&event->ip_info.ip));
+        restore_clock_from_rtc();
         g_connected.store(true, std::memory_order_release);
         config::notify_wifi_connected(true);
 
@@ -143,6 +176,9 @@ void event_handler(void* /*arg*/, esp_event_base_t base, int32_t id, void* data)
             }
         }
         wifi_config::notify_wifi_connected(true);
+        // A mode change (APSTA back to STA) restores WIFI_PS_MIN_MODEM.
+        // Re-apply the awake setting once the address is up.
+        esp_wifi_set_ps(WIFI_PS_NONE);
 
         // SNTP — start once on the first connection. The zone is US Eastern
         // with DST. There is no timezone field in NVS or the web settings.
@@ -434,6 +470,7 @@ void wifi_enable_ap_mode() {
     if (st != ESP_OK && st != ESP_ERR_WIFI_NOT_INIT) {
         ESP_LOGW(kTag, "esp_wifi_start (AP) returned %s", esp_err_to_name(st));
     }
+    esp_wifi_set_ps(WIFI_PS_NONE);
 
     // Read the AP IP back so the QR screen reflects whatever the driver
     // chose (default 192.168.4.1 unless reconfigured elsewhere).
@@ -506,6 +543,7 @@ void wifi_disable_ap_mode() {
     // already in flight or the STA is currently paused-while-client).
     if (g_sta_retry_timer != nullptr)
         esp_timer_stop(g_sta_retry_timer);
+    esp_wifi_set_ps(WIFI_PS_NONE);
     if (!g_connected.load(std::memory_order_acquire))
         esp_wifi_connect();
     ESP_LOGI(kTag, "AP down");

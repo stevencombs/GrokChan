@@ -21,6 +21,7 @@
 #include <freertos/task.h>
 
 #include "avatar/expression.hpp"
+#include "led_task.hpp"
 #include "shared_state.hpp"
 
 namespace stackchan::app {
@@ -180,6 +181,8 @@ const char* session_name(int session) {
         return "Reconnecting";
     case ConvStatus::Error:
         return "Error";
+    case ConvStatus::Idle:
+        return "Idle";
     default:
         return "?";
     }
@@ -235,7 +238,9 @@ void heartbeat_task(void* /*arg*/) {
         // Queued mic buffers (0..2). Member read only — no I2C.
         const unsigned mic = static_cast<unsigned>(M5.Mic.isRecording());
         const unsigned heap_free = static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+        const unsigned heap_min = static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
         const unsigned heap_largest = static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+        const unsigned led_loops = led_task_loops();
 
         char bat[32];
         if (mv < 0) {
@@ -254,10 +259,11 @@ void heartbeat_task(void* /*arg*/) {
         format_stage(st_ui, sizeof(st_ui), g_rtc.stage_ui);
 
         ESP_LOGI(kTag,
-                 "uptime=%u voice=%d(%s) session=%d(%s) mic=%u bat=%s heap=%u/%u n=%u "
+                 "uptime=%u voice=%d(%s) session=%d(%s) mic=%u bat=%s "
+                 "heap=%u min=%u largest=%u led_loops=%u n=%u "
                  "stage=%s conv=%s led=%s ui=%s",
-                 uptime_ms, voice, voice_name(voice), session, session_name(session), mic, bat, heap_free, heap_largest,
-                 n, st_last, st_conv, st_led, st_ui);
+                 uptime_ms, voice, voice_name(voice), session, session_name(session), mic, bat, heap_free, heap_min,
+                 heap_largest, led_loops, n, st_last, st_conv, st_led, st_ui);
     }
 }
 

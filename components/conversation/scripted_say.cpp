@@ -156,6 +156,7 @@ struct Mailbox {
     std::mutex mu;
     SayPhase phase{SayPhase::Down};
     std::optional<SayJob> pending;
+    SayResult result{SayResult::None};
 };
 
 Mailbox& mailbox() {
@@ -193,7 +194,9 @@ SayAccept decide_say(SayPhase phase, bool slot_taken, bool kana) {
         return SayAccept::Busy;
     }
     if (phase == SayPhase::Down) {
-        return kana ? SayAccept::Jtts : SayAccept::Unavailable;
+        // English is queued so the conversation task can open xAI on demand.
+        // Kana still uses the on-device engine when no session is up.
+        return kana ? SayAccept::Jtts : SayAccept::Queued;
     }
     if (phase == SayPhase::Busy) {
         return SayAccept::Queued;
@@ -316,8 +319,19 @@ SayAccept scripted_say_submit(SayJob job) {
     const SayAccept decision = decide_say(mailbox().phase, mailbox().pending.has_value(), job.kana);
     if (decision == SayAccept::PlayNow || decision == SayAccept::Queued) {
         mailbox().pending = std::move(job);
+        mailbox().result = SayResult::Pending;
     }
     return decision;
+}
+
+SayResult scripted_say_result() {
+    std::lock_guard lock{mailbox().mu};
+    return mailbox().result;
+}
+
+void scripted_say_set_result(SayResult result) {
+    std::lock_guard lock{mailbox().mu};
+    mailbox().result = result;
 }
 
 bool scripted_say_take(SayJob& out) {
@@ -349,6 +363,7 @@ void scripted_say_reset() {
     std::lock_guard lock{mailbox().mu};
     mailbox().phase = SayPhase::Down;
     mailbox().pending.reset();
+    mailbox().result = SayResult::None;
 }
 
 } // namespace stackchan::conversation
