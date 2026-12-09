@@ -7,9 +7,12 @@
 
 namespace stackchan::conversation {
 
-// How long an open xAI session may sit with no user speech and no assistant
-// audio before it hangs up. A hard cap ends it even if the room stays busy.
-inline constexpr std::uint32_t kIdleHangupMs = 30000;
+// Quiet hang-up for a tap-started xAI session. The clock starts at the last
+// activity: the end of the robot's playback, or the last detected user
+// speech. It does not run while a reply is in progress or the user is
+// still talking; the caller passes quiet=false for those. A hard cap ends
+// the session even if the room stays busy.
+inline constexpr std::uint32_t kIdleHangupMs = 10000;
 inline constexpr std::uint32_t kSessionCapMs = 5u * 60u * 1000u;
 
 // Nothing else may open a session. A wake phrase is not a cause.
@@ -47,6 +50,7 @@ inline XaiSession open_xai_session(SessionCause cause, std::uint32_t now_ms) noe
     return XaiSession{true, cause, now_ms, now_ms};
 }
 
+// quiet is false while the robot is replying or the user is still talking.
 inline bool session_idle_hangup(const XaiSession& session, std::uint32_t now_ms, bool quiet) noexcept {
     if (!session.open || !quiet || session.last_activity_ms == 0) {
         return false;

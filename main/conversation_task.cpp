@@ -846,6 +846,8 @@ private:
             end_session(false, false);
             return;
         }
+        // Listening only. Speaking, Thinking, and an open user turn are not
+        // quiet, so the 10 s clock never cuts off a reply or the user.
         const bool quiet = local_ == Local::Listening && !user_speaking_ && !scripted_inflight_;
         if (conv::session_idle_hangup(session, now, quiet)) {
             ESP_LOGI(kTag, "idle %u ms — hanging up", static_cast<unsigned>(kIdleHangupMs));
@@ -1338,6 +1340,8 @@ private:
             on_demand() && session_cause_ == conv::SessionCause::McpSay && scripted_inflight_;
         if (awake_until_ms_ != 0)
             mark_awake();
+        // Quiet hang-up counts from the end of playback, not from the last
+        // audio packet while the speaker was still going.
         touch_activity();
         complete_scripted_say(true);
         if (mcp_playback) {
@@ -1461,6 +1465,8 @@ private:
         case conv::ConversationEventType::SpeechStopped:
             ESP_LOGI(kTag, "user speech stopped");
             user_speaking_ = false;
+            // The quiet clock starts when this utterance ends, not when it began.
+            touch_activity();
             if (scripted_inflight_) {
                 break;
             }
@@ -1476,9 +1482,9 @@ private:
                 break;
             ESP_LOGI(kTag, "user: %s", ev.text.c_str());
             state_.note_face_activity();
-            // Speech inside an open xAI session resets the idle hangup. It
-            // cannot open a session. Other providers slide an already-open
-            // awake window; a transcript never starts one.
+            // A transcript is detected user speech, so it resets the quiet
+            // clock. It cannot open a session. Other providers slide an
+            // already-open awake window; a transcript never starts one.
             touch_activity();
             if (!on_demand() && session_awake()) {
                 mark_awake();
@@ -1501,7 +1507,8 @@ private:
             break;
 
         case conv::ConversationEventType::AssistantAudioChunk:
-            touch_activity();
+            // Do not stamp the quiet clock here. A chunk is mid-reply; the
+            // clock starts in finish_speaking(), after the speaker drains.
             if (discard_reply_ && !scripted_inflight_)
                 break;
             // A reply can start before speech_stopped (screen tap, or the

@@ -91,10 +91,14 @@ void test_no_wake_word() {
 }
 
 void test_hangup() {
+    CHECK(kIdleHangupMs == 10000);
     constexpr std::uint32_t kStart = 1000;
     XaiSession session = open_xai_session(SessionCause::Tap, kStart);
+    // last_activity_ms is the end of playback or the last user speech.
     CHECK(!session_idle_hangup(session, kStart + kIdleHangupMs - 1, true));
     CHECK(session_idle_hangup(session, kStart + kIdleHangupMs, true));
+    // quiet=false: a reply is still playing, or the user is still talking.
+    CHECK(!session_idle_hangup(session, kStart + kIdleHangupMs, false));
     CHECK(!session_idle_hangup(session, kStart + kIdleHangupMs + 5000, false));
     CHECK(!session_hard_cap(session, kStart + kSessionCapMs - 1));
     CHECK(session_hard_cap(session, kStart + kSessionCapMs));
