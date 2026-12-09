@@ -286,9 +286,14 @@ public:
         std::atomic<std::uint8_t> mode{3};             // 3 = kModeGradient (rainbow)
         std::atomic<std::uint32_t> color{0x00404040u}; // ignored by gradient
         std::atomic<std::uint8_t> brightness{26};
-        // Happy-dance pattern (groki_motion::DanceLed). 0 is the normal
-        // power light plus the right-ear speech cycle. led_task reads it.
+        // Happy-dance pattern (groki_motion::DanceLed). 0 leaves the strip
+        // on the speech envelope. led_task reads it. A /mcp/say acknowledgement
+        // must not set this: Gold here replaces the speech colours until
+        // something stores 0 again.
         std::atomic<std::uint8_t> fx{0};
+        // Uptime ms until which led_task paints a gold flash on the same
+        // strip, then returns to fx / speech. 0 means no flash.
+        std::atomic<std::uint32_t> alert_until_ms{0};
         // Index into kC64SpeakPalette. The conversation task steps it on
         // each syllable of the playback envelope. 0 when idle.
         std::atomic<std::uint8_t> speak_color{0};

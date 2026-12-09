@@ -1057,11 +1057,13 @@ private:
         if (state_.mcp_say_alert.exchange(false, std::memory_order_acq_rel)) {
             say_alert_pending_ = true;
             say_alert_face_ = state_.mcp_say_then_face.load(std::memory_order_relaxed);
-            say_alert_led_saved_ = state_.led.fx.load(std::memory_order_relaxed);
-            state_.led.fx.store(2, std::memory_order_relaxed); // DanceLed::Gold
+            // Timed overlay on the PY32 strip. Do not store DanceLed::Gold in
+            // led.fx: that value owns the strip and the speech colours never
+            // return if the speaker is still busy when we would have restored it.
+            state_.led.alert_until_ms.store(now_ms() + 450, std::memory_order_relaxed);
             state_.face.expression.store(static_cast<int>(avatar::Expression::Surprised), std::memory_order_relaxed);
             state_.note_face_activity();
-            ESP_LOGI(kTag, "mcp say alert (local chirp, no xAI)");
+            ESP_LOGI(kTag, "mcp say alert (local chirp, PY32 gold flash, no xAI)");
         }
         if (!say_alert_pending_) {
             return;
@@ -1072,7 +1074,6 @@ private:
         (void)play_wake_beep();
         state_.face.expression.store(static_cast<int>(say_alert_face_), std::memory_order_relaxed);
         state_.note_face_activity();
-        state_.led.fx.store(say_alert_led_saved_, std::memory_order_relaxed);
         say_alert_pending_ = false;
     }
 
@@ -2016,7 +2017,6 @@ private:
     // the HTTP worker.
     bool say_alert_pending_{false};
     std::uint8_t say_alert_face_{1};
-    std::uint8_t say_alert_led_saved_{0};
     bool hanging_up_{false};
     std::uint32_t session_started_ms_{0};
     std::uint32_t last_activity_ms_{0};

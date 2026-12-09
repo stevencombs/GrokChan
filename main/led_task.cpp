@@ -119,9 +119,11 @@ void led_task_entry(void* arg) {
 
         const std::uint8_t bright = state.led.brightness.load(std::memory_order_relaxed);
         const auto fx = static_cast<groki_motion::DanceLed>(state.led.fx.load(std::memory_order_relaxed));
+        const std::uint32_t now_ms = static_cast<std::uint32_t>(esp_timer_get_time() / 1000);
+        const std::uint32_t alert_until = state.led.alert_until_ms.load(std::memory_order_relaxed);
+        const bool gold_alert = alert_until != 0 && static_cast<std::int32_t>(alert_until - now_ms) > 0;
         const bool talking = state.conv.voice_state.load(std::memory_order_relaxed) ==
                              static_cast<std::uint8_t>(avatar::VoiceState::Speaking);
-        const std::uint32_t now_ms = static_cast<std::uint32_t>(esp_timer_get_time() / 1000);
         const float mouth = state.face.mouth_open.load(std::memory_order_relaxed);
         const std::uint8_t speak_color = state.led.speak_color.load(std::memory_order_relaxed);
 #if CONFIG_GROKCHAN_DIAG
@@ -140,10 +142,17 @@ void led_task_entry(void* arg) {
         was_talking = talking;
 
         // Same envelope as the mouth. Off when idle. Colour steps on syllables.
+        // A /mcp/say flash is a short overlay on this same strip. It does not
+        // change fx, so when the deadline passes the C64 speech path runs again.
         std::uint8_t pr = 0;
         std::uint8_t pg = 0;
         std::uint8_t pb = 0;
-        if (fx == groki_motion::DanceLed::Rainbow) {
+        if (gold_alert) {
+            const std::uint8_t gain = bright < 96 ? 96 : bright;
+            pr = scale8(255, gain);
+            pg = scale8(170, gain);
+            pb = scale8(32, gain);
+        } else if (fx == groki_motion::DanceLed::Rainbow) {
             const std::uint8_t gain = bright < 96 ? 96 : bright;
             hue_to_rgb(static_cast<std::uint8_t>(now_ms / 8), pr, pg, pb);
             pr = scale8(pr, gain);
