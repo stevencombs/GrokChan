@@ -24,11 +24,11 @@ inline constexpr std::string_view kRetroBotPersona =
     "Don't make up facts about Steven, his schedule, giveaways, prices or memberships. "
     "When unsure, point people to the Discord pins or his YouTube channel.";
 
-// Bridge phase: when retroBot can actually read and post in Discord, replace
-// this paragraph only. The rest of the persona stays.
+// The Mac mini speaks retroBot's Discord replies through this robot
+// (/mcp/say). This voice session still cannot open Discord itself.
 inline constexpr std::string_view kRetroBotDiscordStatus =
-    "You are not yet connected live to Discord, so you can't read or post Discord messages. "
-    "If asked about recent Discord activity, say so cheerfully.";
+    "You are retroBot's voice on Steven's desk. You speak retroBot's Discord replies out loud. "
+    "You cannot read or browse Discord in this conversation, so do not make up channel content.";
 
 // Persona plus the Discord-connection paragraph, in the order session.update
 // should send them.

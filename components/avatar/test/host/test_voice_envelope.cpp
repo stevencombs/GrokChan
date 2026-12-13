@@ -18,6 +18,11 @@ int main() {
     CHECK(c64_led_channel(0x88) > 0x88);
     CHECK(c64_led_channel(0xAA) > 0xAA);
     CHECK(c64_led_channel(0xFF) >= 250);
+    // A mouth that is open enough to see must light the body LEDs.
+    CHECK(stackchan::app::speech_led_gain(0.0f) == 0);
+    CHECK(stackchan::app::speech_led_gain(0.02f) == 0);
+    CHECK(stackchan::app::speech_led_gain(0.33f) >= 160);
+    CHECK(stackchan::app::speech_led_gain(1.0f) >= 248);
 
     VoiceEnvelope env;
     env.reset(1000);
@@ -47,6 +52,18 @@ int main() {
     }
     CHECK(again > 0.66f);
     CHECK(env.color != color_after_first);
+
+    // Louder playback (4× RMS, about +12 dB) still tracks the shape. Once
+    // the running peak catches the new level, a half-as-loud window is not
+    // stuck fully open.
+    VoiceEnvelope loud;
+    loud.reset(2000);
+    for (int i = 0; i < 6; ++i) {
+        loud.push(0.32f, static_cast<std::uint32_t>(2020 + i * 20));
+    }
+    const float half = loud.push(0.16f, 2200);
+    CHECK(half > 0.20f);
+    CHECK(half < 0.85f);
 
     return avtest::finish("voice_envelope");
 }

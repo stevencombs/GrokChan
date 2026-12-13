@@ -41,9 +41,19 @@ public:
     ConversationState state() const override;
     std::uint32_t tx_evicted_chunks() const override;
 
+    // HTTP status of the last upgrade attempt. 0 if none, 101 if it succeeded.
+    int last_upgrade_status() const;
+    // One TLS read of the same upgrade when the status was not 101. Logs the
+    // status line, safe headers, and a short body. Does not log the API key.
+    void describe_rejected_upgrade();
+
 private:
     class Impl;
     std::unique_ptr<Impl> impl_;
 };
+
+// Last non-101 upgrade, for GET /api/status. "{}" until the first rejection.
+// Fields: status, cf_ray, body_snippet. No API key, no cookie values.
+std::string xai_last_handshake_json();
 
 } // namespace stackchan::conversation

@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -108,6 +109,12 @@ void set_jtts_say_kana_sink(config::JttsSayKanaSink sink);
 // config_service::set_board_kind for the byte values.
 void set_board_kind(std::uint8_t kind);
 
+// JSON object for the PY32 body-LED counters on GET /api/status.
+// Empty string means the field is omitted. The object uses the keys
+// py32_led_ok, refresh_ok, refresh_fail, last_err, last_rgb,
+// last_alert_ms, peak_mouth, and last_show_ms.
+void set_py32_led_status_getter(std::function<std::string()> getter);
+
 // Sink called by `POST /api/avatar-dsl` after the bytecode has been
 // validated and persisted to NVS. The app passes Avatar::load_face_bytecode
 // here so an upload takes effect live, without rebooting.
@@ -198,12 +205,13 @@ void set_camera_reg_sink(CameraRegSink sink);
 
 // Result of `POST /mcp/say`. The handler maps this onto HTTP status.
 enum class McpSayOutcome : std::uint8_t {
-    Accepted,     // xAI session will speak it on the next loop
-    Queued,       // xAI session is mid-turn; spoken when playback drains
+    Accepted,     // kept for older callers; the handler answers 202 either way
+    Queued,       // line is in the mailbox; HTTP already returned 202
     Busy,         // a scripted line is already waiting → 409
-    Unavailable,  // no xAI session and the text is not kana → 503
+    Unavailable,  // no xAI client and the text is not kana → 503
     Jtts,         // kana fallback; the on-device engine was started
     BadRequest,   // body or expression rejected → 400
+    Refused,      // xAI upgrade returned 401, 402, or 403 → 402
 };
 
 // `body` is the raw POST body (plain text, or JSON with text / expression /

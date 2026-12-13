@@ -324,7 +324,7 @@ static const ble_uuid128_t kMicLipAgcUuid = BLE_UUID128_INIT(
     0x00, 0x1f, 0x4b, 0x8d, 0x5a, 0x2c, 0x6f, 0x9e,
     0x2a, 0x4d, 0x1c, 0x7b, 0x2b, 0xa0, 0xf0, 0xe3);
 // SpeakerVolume — encrypted R/W. 2-byte payload [pct LE u16] (0..200,
-// 100 = factory default). Live-applied via sink (no reboot).
+// 100 = full loudness on CoreS3). Live-applied via sink (no reboot).
 static const ble_uuid128_t kSpeakerVolumeUuid = BLE_UUID128_INIT(
     0x00, 0x1f, 0x4b, 0x8d, 0x5a, 0x2c, 0x6f, 0x9e,
     0x2a, 0x4d, 0x1c, 0x7b, 0x2c, 0xa0, 0xf0, 0xe3);
@@ -1711,7 +1711,7 @@ static ble_gatt_chr_def kChrs[] = {
     {
         .uuid = &kSpeakerVolumeUuid.u,
         .access_cb = gatt_access_cb,
-        // R / W = [pct LE u16] in 0..200 (100 = factory default). Live apply.
+        // R / W = [pct LE u16] in 0..200 (100 = full loudness on CoreS3). Live apply.
         .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE,
         .val_handle = &g_speaker_volume_handle,
     },

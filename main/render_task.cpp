@@ -364,8 +364,13 @@ void render_task_entry(void* arg) {
             if (gauge_shown) {
                 draw_battery_at(canvas, bat_pct, 261, 16);
             }
-            if (awake_icon) {
-                canvas.fillCircle(28, 22, 6, canvas.color565(181, 30, 24));
+            // Idle is orange. Awake or speaking turns it red. Drawn every
+            // frame so a visor-only repaint cannot leave the old colour up.
+            {
+                const bool live = awake_icon || talking;
+                canvas.fillCircle(28, 22, 8, canvas.color565(211, 182, 138));
+                canvas.fillCircle(28, 22, 6,
+                                  live ? canvas.color565(220, 32, 32) : canvas.color565(255, 148, 0));
             }
             // Bottom tan band, below the black lip (ends at y=204) and
             // inside the r=20 corner, so the badge stays on the bezel.

@@ -6,7 +6,7 @@ Each path adds to the one before it. Start with path 1.
 
 | | What you get | What you need |
 |---|---|---|
-| **1. Firmware only** (start here) | Voice conversation through OpenAI Realtime, Google Gemini Live, or on-device xAI speech. The xAI path wakes on "Retro Bot" or a face tap (a beep and an upper-left icon; no spoken hello) | The robot, a USB-C cable, desktop Chrome or Edge, and an API key for the backend you use |
+| **1. Firmware only** (start here) | Voice conversation through OpenAI Realtime, Google Gemini Live, or on-device xAI speech. The xAI path stays idle until a face tap or a short press of the power button (a beep and an upper-left icon; no spoken hello) | The robot, a USB-C cable, desktop Chrome or Edge, and an API key for the backend you use |
 | **2. + gateway** | Computer-side voice. The gateway's own keyword is "Hi Grok", with Gemini Live or Grok login voice; optional Mac face tracking and MCP | Existing firmware, a computer on the same Wi-Fi, and the chosen backend configuration; see [gateway/](../gateway/README.md) |
 | **3. + Grok Bot** | Hand tasks to a desktop agent and receive completion updates | Grok Bot signed in on that computer; native transport for Grok voice, optional CLI forwarding for Gemini |
 
@@ -41,7 +41,7 @@ Use this if you want the robot's voice to run through your computer, for example
    - XiaoZhi server URL: `ws://<your computer's LAN IP>:8765`, for example `ws://192.168.1.20:8765`.
    - XiaoZhi token: if the gateway has `STACKCHAN_TOKEN` set, enter the same value here. If the gateway has no token, leave this empty.
    - Click "Save and restart".
-4. Check <http://127.0.0.1:8766/debug/status> on the computer: `"device": {"connected": true}`. Say "Hi Grok" — that is this gateway's keyword, separate from the on-device "Retro Bot" wake. To use "Hey Groki" instead, set `STACKCHAN_WAKE_PHRASE=hey groki` in `gateway/.env` and restart the gateway.
+4. Check <http://127.0.0.1:8766/debug/status> on the computer: `"device": {"connected": true}`. Say "Hi Grok" — that is this gateway's keyword. The on-device xAI path does not listen for a phrase; it opens on a face tap or a short press of the power button. To use "Hey Groki" instead, set `STACKCHAN_WAKE_PHRASE=hey groki` in `gateway/.env` and restart the gateway.
 
 What path 2 does and does not do with this firmware: the gateway handles voice conversation, and on a Mac with a camera it turns the robot's head to follow your face ([Face tracking](../gateway/README.md#face-tracking)). Head, LED and camera control from Claude through the gateway's MCP tools does **not** reach this firmware, because its XiaoZhi client announces `features.mcp=false` in its hello message ([components/conversation/xiaozhi_client.cpp](../components/conversation/xiaozhi_client.cpp)) and does not handle MCP requests from the server. Face tracking uses the XiaoZhi `head` message instead, which the firmware handles. The shared gateway voice head, face and LED tools (off by default; `STACKCHAN_GEMINI_DEVICE_TOOLS=1`) also reach the firmware this way: `move_head` as a `head` message (firmware newer than v0.2.1), faces as emotion messages and LED colours as `led` messages. Camera tools do not work with this firmware.
 

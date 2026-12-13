@@ -78,9 +78,13 @@ int main() {
     require_phrase(kRetroBotPersona, "Discord pins");
     require_phrase(kRetroBotPersona, "YouTube channel");
 
-    require_phrase(kRetroBotDiscordStatus, "not yet connected live to Discord");
-    require_phrase(kRetroBotDiscordStatus, "can't read or post Discord messages");
+    require_phrase(kRetroBotDiscordStatus, "retroBot's voice on Steven's desk");
+    require_phrase(kRetroBotDiscordStatus, "speak retroBot's Discord replies out loud");
+    require_phrase(kRetroBotDiscordStatus, "cannot read or browse Discord");
+    require_phrase(kRetroBotDiscordStatus, "do not make up channel content");
     CHECK(kRetroBotPersona.find("not yet connected") == std::string_view::npos);
+    CHECK(kRetroBotDiscordStatus.find("not yet connected") == std::string_view::npos);
+    CHECK(kRetroBotDiscordStatus.find("can't read or post") == std::string_view::npos);
 
     CHECK(!has_long_digit_run(kRetroBotPersona));
     CHECK(!has_long_digit_run(kRetroBotDiscordStatus));

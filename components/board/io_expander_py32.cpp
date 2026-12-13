@@ -73,11 +73,16 @@ tl::expected<void, Error> Py32Expander::set_led_count(std::uint8_t count)
 {
     if (count > kMaxLeds) count = kMaxLeds;
     const std::uint8_t masked = count & kLedCfgCountMask;
-    if (!m5::In_I2C.writeRegister8(address_, kRegLedCfg, masked, kI2cFreq)) {
+    // Keep bit7. The BSP never clears it; writing a bare count forces it
+    // to 0, and the spec notes that bit7 can leave the strip dark.
+    const std::uint8_t current = m5::In_I2C.readRegister8(address_, kRegLedCfg, kI2cFreq);
+    const std::uint8_t kept = (current == 0x00 || current == 0xFF) ? last_bit7_ : static_cast<std::uint8_t>(current & 0x80);
+    const std::uint8_t next = static_cast<std::uint8_t>(kept | masked);
+    if (!m5::In_I2C.writeRegister8(address_, kRegLedCfg, next, kI2cFreq)) {
         return tl::unexpected{Error::ExpanderWrite};
     }
-    // Cache so refresh_leds() can write `count | bit6` without re-reading.
     last_count_ = masked;
+    last_bit7_ = kept;
     return {};
 }
 
@@ -111,8 +116,11 @@ tl::expected<void, Error> Py32Expander::refresh_leds()
     // RAM burst + this write), reducing contention with M5Unified's other
     // I2C consumers — see docs/known_issues.md §1 for the lgfx mutex race
     // this addresses.
+    // Read-modify-write so bit7 survives. Bit6 is the one-shot refresh.
+    const std::uint8_t current = m5::In_I2C.readRegister8(address_, kRegLedCfg, kI2cFreq);
+    const std::uint8_t kept = (current == 0x00 || current == 0xFF) ? last_bit7_ : static_cast<std::uint8_t>(current & 0x80);
     if (!m5::In_I2C.writeRegister8(address_, kRegLedCfg,
-                                   last_count_ | kLedCfgRefreshBit, kI2cFreq)) {
+                                   static_cast<std::uint8_t>(kept | last_count_ | kLedCfgRefreshBit), kI2cFreq)) {
         static int s_warn_throttle = 0;
         if ((s_warn_throttle++ & 31) == 0) {
             ESP_LOGW("py32", "led refresh write failed");

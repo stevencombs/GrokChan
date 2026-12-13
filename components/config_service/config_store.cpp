@@ -97,22 +97,33 @@ void resolve_provider(nvs_handle_t h, DeviceConfig& cfg)
     }
 }
 
+void erase_legacy_asr_mode()
+{
+    nvs_handle_t h;
+    if (nvs_open(kNs, NVS_READWRITE, &h) != ESP_OK) {
+        return;
+    }
+    const auto key = registry::find("operation-mode")->nvs_key;
+    std::uint8_t stored = 0;
+    if (nvs_get_u8(h, key, &stored) == ESP_OK &&
+        stored == static_cast<std::uint8_t>(OperationMode::AsrLocal)) {
+        nvs_erase_key(h, key);
+        nvs_commit(h);
+        ESP_LOGW(kTag, "erased stored on-device wake mode (AsrLocal)");
+    }
+    nvs_close(h);
+}
+
 void resolve_operation_mode(DeviceConfig& cfg)
 {
-#if !defined(CONFIG_STACKCHAN_ASR_ENABLED)
     if (cfg.operation_mode == OperationMode::AsrLocal) {
         static bool warned = false;
         if (!warned) {
             warned = true;
-            ESP_LOGW(kTag,
-                     "operation_mode AsrLocal is stored but on-device ASR is disabled in this build — "
-                     "falling back to Conversation");
+            ESP_LOGW(kTag, "stored on-device wake mode is ignored — using Conversation");
         }
         cfg.operation_mode = OperationMode::Conversation;
     }
-#else
-    (void)cfg;
-#endif
 }
 
 std::string nvs_read_str(nvs_handle_t h, const char* key)
@@ -260,9 +271,13 @@ DeviceConfig load()
             else                            cfg.operation_mode = OperationMode::MicLipSync;
         }
     }
+    const bool legacy_asr = cfg.operation_mode == OperationMode::AsrLocal;
     resolve_provider(h, cfg);
     resolve_operation_mode(cfg);
     nvs_close(h);
+    if (legacy_asr) {
+        erase_legacy_asr_mode();
+    }
     log_provider_once(cfg);
     return cfg;
 }

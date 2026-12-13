@@ -54,6 +54,8 @@ void set_jtts_say_kana_sink(config::JttsSayKanaSink sink);
 // Record the booted board kind for /api/status. See wifi_config_service.hpp.
 void set_board_kind(std::uint8_t kind);
 
+void set_py32_led_status_getter(std::function<std::string()> getter);
+
 // Set the avatar bytecode sink (called by POST /api/avatar-dsl after the
 // payload has been validated and persisted). See wifi_config_service.hpp.
 void set_avatar_bytecode_sink(AvatarBytecodeSink sink);

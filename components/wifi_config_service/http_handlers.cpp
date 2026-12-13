@@ -12,6 +12,9 @@
 #include <config_service/settings_registry.hpp>
 #include <config_service/staged_config.hpp>
 #include <wifi_config_service/mcp_events.hpp>
+#include <wifi_config_service/netdiag.hpp>
+
+#include <conversation/xai_realtime_client.hpp>
 
 #include <algorithm>
 #include <array>
@@ -155,6 +158,7 @@ std::string g_mcp_active_token;
 // Board variant (mirrors board::BoardKind). Defaults to 0 = M5Base for
 // compat — overwritten by main at boot.
 std::uint8_t g_board_kind = 0;
+std::function<std::string()> g_py32_led_status_getter;
 
 // Plaintext caps mirror the BLE chr limits so the same DeviceConfig.cpp
 // invariants hold whichever transport wrote the value.
@@ -432,7 +436,18 @@ esp_err_t handle_status_get(httpd_req_t* req)
     body += "\"servo_range_mode\":" + std::string(range_mode ? "true" : "false") + ",";
     body += "\"servo_yaw_raw\":" + std::to_string(pos.yaw_raw) + ",";
     body += "\"servo_pitch_raw\":" + std::to_string(pos.pitch_raw) + ",";
-    body += "\"board\":" + std::to_string(g_board_kind);
+    body += "\"board\":" + std::to_string(g_board_kind) + ",";
+    body += "\"netdiag\":" + netdiag_json() + ",";
+    body += "\"xai_last_handshake\":" + conversation::xai_last_handshake_json() + ",";
+    std::string py32 = "{\"py32_led_ok\":false,\"refresh_ok\":0,\"refresh_fail\":0,\"last_err\":0,"
+                       "\"last_rgb\":0,\"last_alert_ms\":0,\"peak_mouth\":0,\"last_show_ms\":0}";
+    if (g_py32_led_status_getter) {
+        const std::string got = g_py32_led_status_getter();
+        if (!got.empty()) {
+            py32 = got;
+        }
+    }
+    body += "\"py32_led\":" + py32;
     body += "}";
     return send_json(req, body);
 }
@@ -1559,27 +1574,47 @@ esp_err_t handle_mcp_say_post(httpd_req_t* req)
     McpSaySink sink = g_mcp_say_sink;
     xSemaphoreGive(g_mutex);
     if (!sink) return send_error(req, "503 Service Unavailable", "say sink not registered");
+    // The sink only validates and enqueues. It must return before any xAI
+    // connect. A client that has already gone away must not unwind the
+    // queued line or reset the chip; the send error is logged and ignored.
     const McpSayResult result = sink(McpSayRequest{text, expression, speaker});
+    esp_err_t sent = ESP_OK;
     switch (result.outcome) {
     case McpSayOutcome::Accepted:
-        return send_say_json(req, nullptr, R"({"ok":true,"engine":"xai","queued":false})");
     case McpSayOutcome::Queued:
-        return send_say_json(req, nullptr, R"({"ok":true,"engine":"xai","queued":true})");
+        sent = send_say_json(req, "202 Accepted", R"({"ok":true,"engine":"xai","queued":true})");
+        break;
     case McpSayOutcome::Jtts:
-        return send_say_json(req, nullptr, R"({"ok":true,"engine":"jtts","queued":false})");
+        sent = send_say_json(req, nullptr, R"({"ok":true,"engine":"jtts","queued":false})");
+        break;
     case McpSayOutcome::Busy:
-        return send_say_json(req, "409 Conflict", R"({"ok":false,"error":"busy"})");
+        sent = send_say_json(req, "409 Conflict", R"({"ok":false,"error":"busy"})");
+        break;
     case McpSayOutcome::Unavailable:
-        return send_say_json(req, "503 Service Unavailable",
+        sent = send_say_json(req, "503 Service Unavailable",
                              R"({"ok":false,"error":"voice session unavailable"})");
+        break;
+    case McpSayOutcome::Refused: {
+        const std::string body = std::string{R"({"ok":false,"error":"xai refused","handshake":)"} +
+                                 conversation::xai_last_handshake_json() + "}";
+        sent = send_say_json(req, "402 Payment Required", body.c_str());
+        break;
+    }
     case McpSayOutcome::BadRequest: {
         const char* message = result.error != nullptr ? result.error : "bad request";
         char body[96];
         std::snprintf(body, sizeof(body), R"({"ok":false,"error":"%s"})", message);
-        return send_say_json(req, "400 Bad Request", body);
+        sent = send_say_json(req, "400 Bad Request", body);
+        break;
     }
+    default:
+        sent = send_say_json(req, "500 Internal Server Error", R"({"ok":false,"error":"say failed"})");
+        break;
     }
-    return send_say_json(req, "500 Internal Server Error", R"({"ok":false,"error":"say failed"})");
+    if (sent != ESP_OK) {
+        ESP_LOGW(kTag, "mcp say response not delivered (client closed)");
+    }
+    return ESP_OK;
 }
 
 esp_err_t handle_mcp_expression_post(httpd_req_t* req)
@@ -2060,6 +2095,17 @@ void set_jtts_say_kana_sink(config::JttsSayKanaSink sink)
     if (g_mutex == nullptr) { g_jtts_say_sink = sink; return; }
     xSemaphoreTake(g_mutex, portMAX_DELAY);
     g_jtts_say_sink = sink;
+    xSemaphoreGive(g_mutex);
+}
+
+void set_py32_led_status_getter(std::function<std::string()> getter)
+{
+    if (g_mutex == nullptr) {
+        g_py32_led_status_getter = std::move(getter);
+        return;
+    }
+    xSemaphoreTake(g_mutex, portMAX_DELAY);
+    g_py32_led_status_getter = std::move(getter);
     xSemaphoreGive(g_mutex);
 }
 
