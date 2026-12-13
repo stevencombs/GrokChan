@@ -139,6 +139,11 @@ void led_task_entry(void* arg) {
             }
         }
 #endif
+        if (talking && !was_talking) {
+            state.led.peak_mouth.store(mouth, std::memory_order_relaxed);
+        } else if (mouth > state.led.peak_mouth.load(std::memory_order_relaxed)) {
+            state.led.peak_mouth.store(mouth, std::memory_order_relaxed);
+        }
         was_talking = talking;
 
         // Same envelope as the mouth. Off when idle. Colour steps on syllables.
@@ -169,10 +174,11 @@ void led_task_entry(void* arg) {
             pg = scale8(40, gain);
             pb = scale8(180, gain);
         } else if (talking || mouth > 0.02f) {
-            // The mouth pose moves from mouth_open even when voice_state has
-            // not flipped to Speaking yet. Do not also require the settings
-            // flag; a true flag in NVS with a missed atomic left the strip dark.
-            const auto level = speech_led_gain(mouth);
+            // A closed mouth while Speaking used to quantise the 5-bit colour
+            // to black, so the strip stayed dark for the whole reply. Hold a
+            // floor whenever the session is in Speaking.
+            const float paced = (talking && mouth < 0.35f) ? 0.35f : mouth;
+            const auto level = speech_led_gain(paced);
             if (level != 0) {
                 const auto& src = kC64SpeakPalette[speak_color % kC64SpeakPaletteCount];
                 pr = scale8(c64_led_channel(src.r), level);
@@ -187,6 +193,7 @@ void led_task_entry(void* arg) {
         static bool last_show_ok = false;
         if (!last_show_ok || pr != last_r || pg != last_g || pb != last_b) {
             paint(strip, 0, n, pr, pg, pb);
+            board::note_py32_rgb(pr, pg, pb);
             DiagSpan refresh{DiagOwner::Led, DiagStage::LedRefreshEnter, DiagStage::LedRefreshExit, "led_refresh",
                              true};
             if (const auto shown = strip.show(); !shown) {

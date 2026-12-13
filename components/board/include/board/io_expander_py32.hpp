@@ -77,9 +77,9 @@ private:
     tl::expected<void, Error> write_bit(std::uint8_t reg_l, std::uint8_t reg_h, std::uint8_t pin, bool value);
 
     std::uint8_t address_;
-    // Last successful set_led_count value, used by refresh_leds() to write
-    // count + refresh-bit in one transaction (skips the RMW).
+    // Last successful set_led_count value and the preserved REG_LED_CFG bit7.
     std::uint8_t last_count_ = 0;
+    std::uint8_t last_bit7_ = 0;
 };
 
 } // namespace stackchan::board

@@ -72,4 +72,19 @@ private:
     std::array<std::uint8_t, Py32Expander::kMaxLeds * 2> buf_{};
 };
 
+// Counters for GET /api/status. show() updates them, including the boot
+// white self-test. last_rgb is whatever note_py32_rgb last stored.
+struct Py32LedCounters {
+    bool init_ok{false};
+    std::uint32_t refresh_ok{0};
+    std::uint32_t refresh_fail{0};
+    int last_err{0};
+    std::uint32_t last_rgb{0};
+    std::uint32_t last_show_ms{0};
+};
+
+void note_py32_init_ok() noexcept;
+void note_py32_rgb(std::uint8_t r, std::uint8_t g, std::uint8_t b) noexcept;
+Py32LedCounters py32_led_counters() noexcept;
+
 } // namespace stackchan::board

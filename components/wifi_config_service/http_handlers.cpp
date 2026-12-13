@@ -158,6 +158,7 @@ std::string g_mcp_active_token;
 // Board variant (mirrors board::BoardKind). Defaults to 0 = M5Base for
 // compat — overwritten by main at boot.
 std::uint8_t g_board_kind = 0;
+std::function<std::string()> g_py32_led_status_getter;
 
 // Plaintext caps mirror the BLE chr limits so the same DeviceConfig.cpp
 // invariants hold whichever transport wrote the value.
@@ -437,7 +438,16 @@ esp_err_t handle_status_get(httpd_req_t* req)
     body += "\"servo_pitch_raw\":" + std::to_string(pos.pitch_raw) + ",";
     body += "\"board\":" + std::to_string(g_board_kind) + ",";
     body += "\"netdiag\":" + netdiag_json() + ",";
-    body += "\"xai_last_handshake\":" + conversation::xai_last_handshake_json();
+    body += "\"xai_last_handshake\":" + conversation::xai_last_handshake_json() + ",";
+    std::string py32 = "{\"py32_led_ok\":false,\"refresh_ok\":0,\"refresh_fail\":0,\"last_err\":0,"
+                       "\"last_rgb\":0,\"last_alert_ms\":0,\"peak_mouth\":0,\"last_show_ms\":0}";
+    if (g_py32_led_status_getter) {
+        const std::string got = g_py32_led_status_getter();
+        if (!got.empty()) {
+            py32 = got;
+        }
+    }
+    body += "\"py32_led\":" + py32;
     body += "}";
     return send_json(req, body);
 }
@@ -2085,6 +2095,17 @@ void set_jtts_say_kana_sink(config::JttsSayKanaSink sink)
     if (g_mutex == nullptr) { g_jtts_say_sink = sink; return; }
     xSemaphoreTake(g_mutex, portMAX_DELAY);
     g_jtts_say_sink = sink;
+    xSemaphoreGive(g_mutex);
+}
+
+void set_py32_led_status_getter(std::function<std::string()> getter)
+{
+    if (g_mutex == nullptr) {
+        g_py32_led_status_getter = std::move(getter);
+        return;
+    }
+    xSemaphoreTake(g_mutex, portMAX_DELAY);
+    g_py32_led_status_getter = std::move(getter);
     xSemaphoreGive(g_mutex);
 }
 

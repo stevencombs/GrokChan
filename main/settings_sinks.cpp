@@ -24,6 +24,7 @@
 #include <freertos/task.h>
 
 #include "avatar/expression.hpp"
+#include "board/led_strip.hpp"
 #include "avatar/expression_names.hpp"
 #include "conversation/scripted_say.hpp"
 #include "config_service/config_service.hpp"
@@ -476,6 +477,24 @@ void register_mcp_sinks()
     // SharedState pipelines (render_task picks them up next frame). `say`
     // spawns a one-shot worker because synthesis + playback can take
     // hundreds of ms, way too long to block the HTTP server task.
+    stackchan::wifi_config::set_py32_led_status_getter([]() -> std::string {
+        if (g_state == nullptr) {
+            return {};
+        }
+        const auto c = stackchan::board::py32_led_counters();
+        const auto& led = g_state->led;
+        char buf[320];
+        std::snprintf(buf, sizeof(buf),
+                      "{\"py32_led_ok\":%s,\"refresh_ok\":%u,\"refresh_fail\":%u,\"last_err\":%d,"
+                      "\"last_rgb\":%u,\"last_alert_ms\":%u,\"peak_mouth\":%.3f,\"last_show_ms\":%u}",
+                      c.init_ok ? "true" : "false", static_cast<unsigned>(c.refresh_ok),
+                      static_cast<unsigned>(c.refresh_fail), c.last_err, static_cast<unsigned>(c.last_rgb),
+                      static_cast<unsigned>(led.last_alert_ms.load(std::memory_order_relaxed)),
+                      static_cast<double>(led.peak_mouth.load(std::memory_order_relaxed)),
+                      static_cast<unsigned>(c.last_show_ms));
+        return std::string{buf};
+    });
+
     stackchan::wifi_config::set_mcp_expression_sink([](std::string_view name) {
         if (g_state == nullptr)
             return;

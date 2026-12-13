@@ -819,7 +819,11 @@ private:
         say_playback_done_ = false;
         hanging_up_ = false;
         session_started_ms_ = now;
-        last_activity_ms_ = now;
+        // The 10 s clock starts when the session is ready, not at the tap.
+        // Speech during TLS is not captured, and a stamp here would hang up
+        // the moment the mic comes up if the handshake took longer than 10 s.
+        last_activity_ms_ = 0;
+        ready_tone_pending_ = true;
         error_until_ms_ = 0;
         consecutive_recover_failures_ = 0;
         set_local(Local::Init);
@@ -872,6 +876,18 @@ private:
             screen_tap_noted_ = false;
             last_screen_wake_ms_ = now;
             begin_on_demand(true);
+            return;
+        }
+        // /mcp/say owns the socket until a tap. That tap joins it instead of
+        // hanging up, including while the handshake is still in Init.
+        if (on_demand() && session_open_ && !conv::tap_ends_open_session(session_cause_)) {
+            state_.screen_wake_request.store(false, std::memory_order_relaxed);
+            session_cause_ = conv::cause_after_screen_tap(session_cause_);
+            if (local_ != Local::Init) {
+                touch_activity();
+            }
+            last_screen_wake_ms_ = now_ms();
+            ESP_LOGI(kTag, "screen tap converted the say session into a tap session");
             return;
         }
         if (on_demand() && session_open_ && local_ == Local::Init) {
@@ -1061,6 +1077,7 @@ private:
             // led.fx: that value owns the strip and the speech colours never
             // return if the speaker is still busy when we would have restored it.
             state_.led.alert_until_ms.store(now_ms() + 450, std::memory_order_relaxed);
+            state_.led.last_alert_ms.store(now_ms(), std::memory_order_relaxed);
             state_.face.expression.store(static_cast<int>(avatar::Expression::Surprised), std::memory_order_relaxed);
             state_.note_face_activity();
             ESP_LOGI(kTag, "mcp say alert (local chirp, PY32 gold flash, no xAI)");
@@ -1456,6 +1473,13 @@ private:
             if (local_ == Local::Init && ev.state == conv::ConversationState::Listening) {
                 ESP_LOGI(kTag, "session ready");
                 state_.conv.active.store(true, std::memory_order_relaxed);
+                if (on_demand()) {
+                    touch_activity();
+                    if (ready_tone_pending_) {
+                        ready_tone_pending_ = false;
+                        play_ready_tone();
+                    }
+                }
                 enter_listening();
             }
             // Any time the backend reaches Listening (= setup accepted, session
@@ -1486,6 +1510,8 @@ private:
         case conv::ConversationEventType::SpeechStarted:
             ESP_LOGI(kTag, "user speech started");
             user_speaking_ = true;
+            // Restarts the 10 s quiet clock. Speech during the handshake
+            // never reaches this event; the ready tone is the cue to talk.
             touch_activity();
             state_.note_face_activity();
             // The user is actually talking to us — this is the listening
@@ -2016,6 +2042,7 @@ private:
     // Local /mcp/say acknowledgement. The chirp runs on this task, never on
     // the HTTP worker.
     bool say_alert_pending_{false};
+    bool ready_tone_pending_{false};
     std::uint8_t say_alert_face_{1};
     bool hanging_up_{false};
     std::uint32_t session_started_ms_{0};
@@ -2115,6 +2142,45 @@ private:
         M5.Speaker.end();
         vTaskDelay(kI2sSettle);
         return mic_on;
+    }
+
+    // Two rising tones, not the single 988 Hz wake chirp. Local only.
+    void play_ready_tone() {
+        if (state_.speaker.muted.load(std::memory_order_relaxed)) {
+            return;
+        }
+        const bool mic_on = M5.Mic.isRecording() != 0;
+        if (mic_on) {
+            M5.Mic.end();
+            vTaskDelay(kI2sSettle);
+        }
+        int saved = M5.Speaker.getVolume();
+        if (saved <= 0) {
+            saved = 48;
+        }
+        int soft = saved / 4;
+        if (soft < 20) {
+            soft = 20;
+        }
+        if (soft > 56) {
+            soft = 56;
+        }
+        M5.Speaker.setVolume(static_cast<std::uint8_t>(soft));
+        auto hold = [this](std::uint32_t cap_ms) {
+            const std::uint32_t start = now_ms();
+            while (M5.Speaker.isPlaying() != 0 && static_cast<std::int32_t>(now_ms() - start) < static_cast<std::int32_t>(cap_ms)) {
+                vTaskDelay(pdMS_TO_TICKS(10));
+            }
+        };
+        M5.Speaker.tone(523.0f, 70);
+        hold(140);
+        M5.Speaker.tone(784.0f, 90);
+        hold(180);
+        M5.Speaker.stop();
+        M5.Speaker.setVolume(static_cast<std::uint8_t>(saved > 255 ? 255 : saved));
+        M5.Speaker.end();
+        vTaskDelay(kI2sSettle);
+        ESP_LOGI(kTag, "ready tone (talk now)");
     }
 
     std::string xiaozhi_url_;

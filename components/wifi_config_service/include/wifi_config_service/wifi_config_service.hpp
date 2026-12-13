@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -107,6 +108,12 @@ void set_jtts_say_kana_sink(config::JttsSayKanaSink sink);
 // hide controls that don't apply to the current hardware. See
 // config_service::set_board_kind for the byte values.
 void set_board_kind(std::uint8_t kind);
+
+// JSON object for the PY32 body-LED counters on GET /api/status.
+// Empty string means the field is omitted. The object uses the keys
+// py32_led_ok, refresh_ok, refresh_fail, last_err, last_rgb,
+// last_alert_ms, peak_mouth, and last_show_ms.
+void set_py32_led_status_getter(std::function<std::string()> getter);
 
 // Sink called by `POST /api/avatar-dsl` after the bytecode has been
 // validated and persisted to NVS. The app passes Avatar::load_face_bytecode

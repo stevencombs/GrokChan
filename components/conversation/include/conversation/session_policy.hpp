@@ -51,11 +51,26 @@ inline XaiSession open_xai_session(SessionCause cause, std::uint32_t now_ms) noe
 }
 
 // quiet is false while the robot is replying or the user is still talking.
+// last_activity_ms == 0 means the session is not ready yet: the mic is not
+// live, so the 10 s clock must not run.
 inline bool session_idle_hangup(const XaiSession& session, std::uint32_t now_ms, bool quiet) noexcept {
     if (!session.open || !quiet || session.last_activity_ms == 0) {
         return false;
     }
     return now_ms - session.last_activity_ms >= kIdleHangupMs;
+}
+
+// A tap during /mcp/say keeps the socket and makes the session a tap
+// session. A tap during an already-tap session ends it.
+inline bool tap_ends_open_session(SessionCause cause) noexcept {
+    return cause == SessionCause::Tap;
+}
+
+inline SessionCause cause_after_screen_tap(SessionCause cause) noexcept {
+    if (cause == SessionCause::McpSay) {
+        return SessionCause::Tap;
+    }
+    return cause;
 }
 
 inline bool session_hard_cap(const XaiSession& session, std::uint32_t now_ms) noexcept {

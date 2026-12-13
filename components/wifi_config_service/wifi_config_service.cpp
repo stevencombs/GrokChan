@@ -346,6 +346,11 @@ void set_board_kind(std::uint8_t kind)
     http::set_board_kind(kind);
 }
 
+void set_py32_led_status_getter(std::function<std::string()> getter)
+{
+    http::set_py32_led_status_getter(std::move(getter));
+}
+
 void set_avatar_bytecode_sink(AvatarBytecodeSink sink)
 {
     http::set_avatar_bytecode_sink(std::move(sink));

@@ -294,6 +294,16 @@ public:
         // Uptime ms until which led_task paints a gold flash on the same
         // strip, then returns to fx / speech. 0 means no flash.
         std::atomic<std::uint32_t> alert_until_ms{0};
+        // Diagnostics for GET /api/status. The LED task and PY32 show()
+        // update these; they are not settings.
+        std::atomic<bool> py32_led_ok{false};
+        std::atomic<std::uint32_t> refresh_ok{0};
+        std::atomic<std::uint32_t> refresh_fail{0};
+        std::atomic<int> last_err{0};
+        std::atomic<std::uint32_t> last_rgb{0};
+        std::atomic<std::uint32_t> last_alert_ms{0};
+        std::atomic<std::uint32_t> last_show_ms{0};
+        std::atomic<float> peak_mouth{0};
         // Index into kC64SpeakPalette. The conversation task steps it on
         // each syllable of the playback envelope. 0 when idle.
         std::atomic<std::uint8_t> speak_color{0};

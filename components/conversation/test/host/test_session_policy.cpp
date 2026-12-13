@@ -32,7 +32,9 @@ using stackchan::conversation::session_after_boot;
 using stackchan::conversation::XaiFailureAction;
 using stackchan::conversation::hangup_when_say_playback_done;
 using stackchan::conversation::provider_may_retry_connect;
+using stackchan::conversation::cause_after_screen_tap;
 using stackchan::conversation::session_hard_cap;
+using stackchan::conversation::tap_ends_open_session;
 using stackchan::conversation::session_idle_hangup;
 using stackchan::conversation::wake_word_enabled;
 using stackchan::conversation::xai_failure_action;
@@ -90,6 +92,24 @@ void test_no_wake_word() {
     CHECK(!may_open_xai_session(SessionCause::None));
 }
 
+void test_quiet_clock_waits_for_ready() {
+    XaiSession connecting = open_xai_session(SessionCause::Tap, 1000);
+    connecting.last_activity_ms = 0;
+    CHECK(connecting.open);
+    CHECK(!session_idle_hangup(connecting, 1000 + kIdleHangupMs + 20000, true));
+    connecting.last_activity_ms = 8000;
+    CHECK(!session_idle_hangup(connecting, 8000 + kIdleHangupMs - 1, true));
+    CHECK(session_idle_hangup(connecting, 8000 + kIdleHangupMs, true));
+}
+
+void test_tap_converts_mcp_say() {
+    CHECK(!tap_ends_open_session(SessionCause::McpSay));
+    CHECK(tap_ends_open_session(SessionCause::Tap));
+    CHECK(!tap_ends_open_session(SessionCause::None));
+    CHECK(cause_after_screen_tap(SessionCause::McpSay) == SessionCause::Tap);
+    CHECK(cause_after_screen_tap(SessionCause::Tap) == SessionCause::Tap);
+}
+
 void test_hangup() {
     CHECK(kIdleHangupMs == 10000);
     constexpr std::uint32_t kStart = 1000;
@@ -112,6 +132,8 @@ int main() {
     test_xai_does_not_reconnect();
     test_mcp_say_hangs_up_when_playback_finishes();
     test_no_wake_word();
+    test_quiet_clock_waits_for_ready();
+    test_tap_converts_mcp_say();
     test_hangup();
     if (g_failures != 0) {
         std::fprintf(stderr, "session_policy: %d/%d checks FAILED\n", g_failures, g_checks);
